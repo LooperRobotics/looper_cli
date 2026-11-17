@@ -34,6 +34,7 @@ This review compared CLI `4ae5f52`, Insight 3/7/9 OTA (`2960d2e`), Ego/EgoHalo O
 | `/api/version`, `/api/ip-config`, `/api/system-info`, `/api/time-sync-setting` | Present | Present | Present | Shared entry points; fields, application scripts and shipped versions can differ. |
 | `/api/dds-type`, `/api/ros-domain-id`, `/api/camera-config`, `/api/sensor-pose-cov` | Present | Present | Present | Route presence does not establish complete Ego capture/restart integration. |
 | `/api/insight-start`, `/api/insight-stop` | Present | Legacy implementation | Present | Ego legacy routes are not a guarantee of working quad capture control. |
+| `/api/insight-pause`, `/api/cli-insight-pause` | Absent | Absent | Absent | The CLI retains compatibility commands, but the audited product backends expose neither route. |
 | `/api/camera-fps` | Absent | Legacy implementation | Absent | Current CLI stereo show/set requires this legacy endpoint; not working stereo configuration for the audited Insight 3/7/9 and Insight 9P firmware. |
 | `/api/stereo-config`, `/api/stereo-format`, `/api/camera-format` | Present | Present | Present | Product hardware still constrains the workflow; an Ego route does not provide central RGB hardware. |
 | `/api/hand`, `/api/quad-video-format` | Absent | Present | Absent | Current Ego-specific HTTP integration. |
@@ -102,7 +103,7 @@ This inventory includes only existing host looper_cli query/set entry points. Na
 | Parameter/state fields | Implemented query | Implemented write | Scope and limitations |
 | --- | --- | --- | --- |
 | Versions: `version`, `softwareVersion`, `firewareVersion` | `current` / `device current` / `device versions` | Read-only | Shared Insight 3/7/9 and Ego/EgoHalo version interfaces; these identify different components. |
-| Network: `masterIp`, `slaveIp` | `network show` | `network set --segment N`, or `--master-ip IP --slave-ip IP` | Shared legacy address fields; no 9P interface/full Ethernet configuration flags. |
+| Network: `masterIp`, `slaveIp` | `network show` | `network set --segment N` (N: 10–250), or `--master-ip IP --slave-ip IP` | Shared legacy address fields; no 9P interface/full Ethernet configuration flags. |
 | DDS: `ddsType` | `dds show` | `dds set cyclonedds` / `dds set fastrtps` | ROS configuration; Ego application/restart needs firmware integration. |
 | NTP: `enabled`, `synced` | `time status`, with `--json` | `time enable` / `time disable`; synced is read-only | Shared time-settings entry point; no CLI NTP-server setter. |
 | Calibration: `calibrationMode`, write `action` | `calibration status` | `calibration enable` / `calibration disable` | Requires insight_full and the calibration API; device runtime key is calib_mode. |
@@ -112,7 +113,7 @@ This inventory includes only existing host looper_cli query/set entry points. Na
 | Stereo FPS: `fps` | `camera stereo show`, with `--json` | `camera stereo set --option FPS` or `--fps FPS`; FPS is one of 20/30/40/50 | CLI exists but requires legacy /api/camera-fps, absent from audited Insight 3/7/9 and Insight 9P. |
 | Central camera format: `format` | `camera central-camera show`, with `--json`; `camera central-camera list` for options | `camera central-camera set --option OPTION` | Insight with central RGB; use an exact option returned by the device. |
 | Depth: `enabled` / `perception_engine` | `deep-flow show`, with `--json` | `deep-flow enable` / `deep-flow disable` | Insight depth builds; writes only select depth/none. |
-| Detection: `enabled`, `labelName` | `model-setting show`, with `--json` | `model-setting set --enable/--disable --label-name LABEL` | Insight detection builds; enable/disable are exclusive, label may be set alone. |
+| Detection: `enabled`, `labelName` | `model-setting show`, with `--json` | `model-setting set --enable` or `model-setting set --disable`; `--label-name LABEL` may be used alone | Insight detection builds; enable/disable are exclusive, label may be set alone. |
 | Detection model readings: `currentModel`, `detectionModelFile` | `model-setting show`; `--json` for full fields | No CLI file-selection setter | detectionModelFile availability depends on backend version; unrelated to hand models. |
 | Hand detection: `enable_hand` | `hand show`, with `--json` | `hand enable` / `hand disable` | Current Ego integration only exposes the master switch, not thresholds, target limits or source camera. |
 
@@ -127,7 +128,7 @@ Clock, system information, monitoring, logs, OTA, lifecycle and upload/restore o
 | `system info` / `monitor status` | Insight 3/7/9 + Ego/EgoHalo | `--json` | Read system/resource information; this does not prove capture is ready. |
 | `ota list` / `list` | Insight 3/7/9 + Ego/EgoHalo | Global `--per-page`, `--pb-base-url` | Filter releases by device product; requires device access and host internet. |
 | `ota upgrade` / `upgrade` | Insight 3/7/9 + Ego/EgoHalo | Exactly one of `--version` / `--latest`; `--watch-seconds`, `-y` | Install a product-matched package; installation may restart services/device. |
-| `network show` / `network set` | Insight 3/7/9 + Ego/EgoHalo | `--segment`, or both `--master-ip` / `--slave-ip`; `-y` | USB address changes affect connectivity; no 9P Ethernet interface selector exists in this CLI. |
+| `network show` / `network set` | Insight 3/7/9 + Ego/EgoHalo | `--segment` (10–250), or both `--master-ip` / `--slave-ip`; `-y` | USB address changes affect connectivity; no 9P Ethernet interface selector exists in this CLI. |
 | `time show` / `time status` | Insight 3/7/9 + Ego/EgoHalo | `--json` | Read system clock / NTP settings respectively; matching firmware APIs required. |
 | `time enable` / `time disable` | Insight 3/7/9 + Ego/EgoHalo | `-y` | Control NTP synchronization through firmware scripts; separate from camera trigger/PPS. |
 | `time sync` | Insight 3/7/9 + Ego/EgoHalo | `--samples`, `--interval-ms`, `-y` | Perform a one-shot clock adjustment from the host; does not configure an NTP server or periodic service. |
@@ -140,7 +141,7 @@ Clock, system information, monitoring, logs, OTA, lifecycle and upload/restore o
 | `calibration status` / `calibration enable` / `calibration disable` | Shared underlying entry point on insight_full firmware | `-y` for writes; no `--json` on status | HTTP mode control calls the runtime interface; verify the live value with device-side `insight_param calib_mode`. |
 | `calibration upload` / `calibration restore` | Firmware with the calibration file APIs | Upload: file path, `--endpoint`; restore: `-y` | Upload product-matched calibration files or restore .bak backups; does not perform calibration itself. |
 | `sensor pose-cov show` / `sensor pose-cov enable` / `sensor pose-cov disable` | Shared ROS configuration; firmware adaptation required | `--json` for queries; `-y` for writes | Read/write publish_pose_cov, normally followed by capture restart. Validate Ego's legacy restart path before use. |
-| `insight start` / `insight stop` / `insight pause` | Insight service control | None | Requires Insight service scripts. Pause is a legacy endpoint and may be absent; these commands do not replace Ego camera scripts. |
+| `insight start` / `insight stop` / `insight pause` | Insight service control | None | Requires Insight service scripts. Pause is legacy-only and absent from all three audited product backends; these commands do not replace Ego camera scripts. |
 | `camera stereo list` / `camera stereo show` / `camera stereo set` | Legacy stereo-FPS compatibility commands | Show: `--json`; set: `--option` or legacy `--fps`; `-y` | Accepts 20/30/40/50 fps through /api/camera-fps; no HDR, resolution or output encoding control. Audited Insight 3/7/9 and Insight 9P firmware does not register this legacy API; command availability is not firmware compatibility. |
 | `camera central-camera list` / `camera central-camera show` / `camera central-camera set` | Insight with a central RGB camera | Show: `--json`; set: `--option`, `-y` | Use the exact option returned by the device; this central RGB workflow does not apply to Insight 3 or Ego. |
 | `deep-flow show` / `deep-flow enable` / `deep-flow disable` | Insight with depth inference | `--json` for queries; `-y` for writes | Switch perception_engine between depth/none and restart capture; Ego quad mode forces none. |

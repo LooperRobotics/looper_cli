@@ -1,6 +1,6 @@
 # LooperRobotics CLI 用户指南（Ego / Insight）
 
-本工具由 Ego 和 Insight 共用。本文按实际命令、设备运行时参数和启动配置整理，核对日期为 **2026-11-17**。命令说明以CLI 实现（`4ae5f52`）为基线；设备固件可能固定在更早的提交，不能由一个版本号推断全部功能。
+本工具由 Ego 和 Insight 共用。本文按实际命令、设备运行时参数和启动配置整理，核对日期为 **2026-11-17**。命令说明以 CLI 实现（`4ae5f52`）为基线；设备固件可能固定在更早的提交，不能由一个版本号推断全部功能。
 
 当前程序的标题或 `--version` 仍可能显示 “Ego CLI” 或旧的 “Insight Series CLI”；这是名称文案，不能用于识别设备产品或判断命令适用性。
 
@@ -34,13 +34,14 @@
 
 本次对照了 CLI `4ae5f52`、Insight 3/7/9 的 OTA 实现（`2960d2e`）、Ego/EgoHalo 的 OTA 实现（`3435d64`），并补查 Insight 9P 的 OTA 实现（`1f06198`）和 LooperHub 参数注册代码。这是源码审阅，尚未对所有型号、所有命令逐项实机验收。
 
-**“Insight 3/7/9 与 Ego/EgoHalo 共用入口”只表示Insight 3/7/9 与 Ego/EgoHalo 固件提供同名接口，不表示全型号、全固件可用。** 要分开判断：CLI 是否实现命令、该设备固件是否注册 API、该型号的脚本/驱动/模型是否真正适配。
+**“Insight 3/7/9 与 Ego/EgoHalo 共用入口”只表示 Insight 3/7/9 与 Ego/EgoHalo 固件提供同名接口，不表示全型号、全固件可用。** 要分开判断：CLI 是否实现命令、该设备固件是否注册 API、该型号的脚本/驱动/模型是否真正适配。
 
 | API 入口 | Insight 3/7/9 | Ego/EgoHalo | Insight 9P | 说明 |
 | --- | --- | --- | --- | --- |
 | `/api/version`、`/api/ip-config`、`/api/system-info`、`/api/time-sync-setting` | 有 | 有 | 有 | 共用入口；字段、应用脚本和交付版本仍可能不同。 |
 | `/api/dds-type`、`/api/ros-domain-id`、`/api/camera-config`、`/api/sensor-pose-cov` | 有 | 有 | 有 | 有接口不等于 Ego 采集服务的应用/重启已经适配。 |
 | `/api/insight-start`、`/api/insight-stop` | 有 | 有旧实现 | 有 | Ego 的同名旧接口不能直接当作四目采集控制能力。 |
+| `/api/insight-pause`、`/api/cli-insight-pause` | 无 | 无 | 无 | CLI 保留旧固件兼容命令；当前核对的设备后端没有对应入口。 |
 | `/api/camera-fps` | 无 | 有旧实现 | 无 | 当前 CLI stereo show/set 依赖此旧接口；不能列作当前 Insight 3/7/9、Insight 9P 已可用的双目配置。 |
 | `/api/stereo-config`、`/api/stereo-format`、`/api/camera-format` | 有 | 有 | 有 | 实际相机类型仍受产品限制；Ego 有路由也不等于有中央 RGB。 |
 | `/api/hand`、`/api/quad-video-format` | 无 | 有 | 无 | 当前 Ego 专用 HTTP 接入。 |
@@ -109,7 +110,7 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand show --json
 | 参数/状态字段 | 已实现查询 | 已实现设置 | 适用与限制 |
 | --- | --- | --- | --- |
 | 设备版本：`version`、`softwareVersion`、`firewareVersion` | `current` / `device current` / `device versions` | 只读 | Insight 3/7/9 与 Ego/EgoHalo 共用版本入口；不同版本号含义见前文。 |
-| 网络：`masterIp`、`slaveIp` | `network show` | `network set --segment N`，或 `--master-ip IP --slave-ip IP` | Insight 3/7/9 与 Ego/EgoHalo 共用旧地址字段；没有 9P 的 interface/完整以太网配置参数。 |
+| 网络：`masterIp`、`slaveIp` | `network show` | `network set --segment N`（N 为 10–250），或 `--master-ip IP --slave-ip IP` | Insight 3/7/9 与 Ego/EgoHalo 共用旧地址字段；没有 9P 的 interface/完整以太网配置参数。 |
 | DDS：`ddsType` | `dds show` | `dds set cyclonedds` / `dds set fastrtps` | ROS 配置；Ego 应用/重启仍需固件适配。 |
 | NTP：`enabled`、`synced` | `time status`，支持 `--json` | `time enable` / `time disable`；synced 只读 | 共用时间设置入口；没有设置 NTP 服务器的 CLI 参数。 |
 | 标定模式：`calibrationMode`，写入动作 `action` | `calibration status` | `calibration enable` / `calibration disable` | 运行 insight_full 且有对应标定接口的固件；设备端运行值是 calib_mode。 |
@@ -119,7 +120,7 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand show --json
 | 双目帧率：`fps` | `camera stereo show`，支持 `--json` | `camera stereo set --option FPS` 或 `--fps FPS`；FPS 为 20/30/40/50 之一 | 命令已实现，但依赖旧 /api/camera-fps；当前 Insight 3/7/9、Insight 9P 不提供该路由。 |
 | 中央相机格式：`format` | `camera central-camera show`，支持 `--json`；`camera central-camera list` 查选项 | `camera central-camera set --option OPTION` | 有中央 RGB 的 Insight，OPTION 使用设备返回的完整字符串。 |
 | 深度流：`enabled` / `perception_engine` | `deep-flow show`，支持 `--json` | `deep-flow enable` / `deep-flow disable` | 支持深度估计的 Insight；设置只切换 depth/none。 |
-| 目标检测：`enabled`、`labelName` | `model-setting show`，支持 `--json` | `model-setting set --enable/--disable --label-name LABEL` | 支持目标检测的 Insight；enable/disable 互斥，标签可单独设置。 |
+| 目标检测：`enabled`、`labelName` | `model-setting show`，支持 `--json` | `model-setting set --enable` 或 `model-setting set --disable`；标签用 `--label-name LABEL`，可单独设置 | 支持目标检测的 Insight；enable/disable 互斥，标签可单独设置。 |
 | 检测模型读数：`currentModel`、`detectionModelFile` | `model-setting show`；完整字段用 `--json` | 文件选择没有 CLI 设置参数 | 是否返回 detectionModelFile 取决于后端版本；不能与手部模型混用。 |
 | 手部检测：`enable_hand` | `hand show`，支持 `--json` | `hand enable` / `hand disable` | 当前按 Ego 接入；只设置总开关，不包含手部阈值、目标数或相机选择。 |
 
@@ -134,7 +135,7 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand show --json
 | `system info` / `monitor status` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | `--json` | 查询系统信息、CPU、内存等；监控不等于采集已就绪。 |
 | `ota list` / `list` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | 全局 `--per-page`、`--pb-base-url` | 按设备产品筛选发布记录；需要设备可达和电脑联网。 |
 | `ota upgrade` / `upgrade` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | `--version` 或 `--latest` 二选一；`--watch-seconds`、`-y` | 安装匹配产品的升级包；可能重启或中断连接。 |
-| `network show` / `network set` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | `--segment`，或同时指定 `--master-ip` / `--slave-ip`；`-y` | 修改 USB 网络后地址会变化；CLI 没有 9P 以太网接口选择参数。 |
+| `network show` / `network set` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | `--segment`（10–250），或同时指定 `--master-ip` / `--slave-ip`；`-y` | 修改 USB 网络后地址会变化；CLI 没有 9P 以太网接口选择参数。 |
 | `time show` / `time status` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | `--json` | 分别查询系统时钟 / NTP 同步设置；需要相应固件接口。 |
 | `time enable` / `time disable` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | `-y` | 保存 NTP 开关并按固件脚本应用；不是相机外触发或 PPS。 |
 | `time sync` | Insight 3/7/9 与 Ego/EgoHalo 共用入口 | `--samples`、`--interval-ms`、`-y` | 根据电脑时间执行一次校时；不是配置 NTP 服务器或开启周期同步。 |
@@ -147,7 +148,7 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand show --json
 | `calibration status` / `calibration enable` / `calibration disable` | 带 insight_full 的共用底层入口 | 写入可用 `-y`；status 不支持 `--json` | HTTP 模式开关由运行时接口执行；真实值可再用设备端 `insight_param calib_mode` 查询。 |
 | `calibration upload` / `calibration restore` | 带相应标定文件接口的固件 | upload：文件路径、`--endpoint`；restore：`-y` | 上传产品配套标定文件，或恢复 `.bak` 备份；不是生成标定结果。 |
 | `sensor pose-cov show` / `sensor pose-cov enable` / `sensor pose-cov disable` | ROS 共用配置，需固件适配 | 查询 `--json`；写入 `-y` | 读写 `publish_pose_cov`；通常需重启采集。Ego 遗留重启路径须先验证。 |
-| `insight start` / `insight stop` / `insight pause` | Insight 服务控制 | 无 | 依赖 Insight 服务脚本；pause 是旧固件兼容入口，可能不存在。不要用来替代 Ego 采集脚本。 |
+| `insight start` / `insight stop` / `insight pause` | Insight 服务控制 | 无 | 依赖 Insight 服务脚本；pause 仅为旧固件兼容入口，本次核对的 Insight 3/7/9、Insight 9P、Ego/EgoHalo 后端均未注册该接口。不要用来替代 Ego 采集脚本。 |
 | `camera stereo list` / `camera stereo show` / `camera stereo set` | 旧双目 FPS 接口兼容命令 | show：`--json`；set：`--option` 或兼容参数 `--fps`；`-y` | 当前只接受 20/30/40/50 fps，调用 `/api/camera-fps`；不设置 HDR、分辨率或输出编码。当前 Insight 3/7/9、Insight 9P 未注册这个旧 API，命令存在不等于目标固件可调用。 |
 | `camera central-camera list` / `camera central-camera show` / `camera central-camera set` | 有中央 RGB 的 Insight | show：`--json`；set：`--option`、`-y` | 选项来自设备；使用原样返回的字符串。Insight 3 和 Ego 无此中央 RGB 流程。 |
 | `deep-flow show` / `deep-flow enable` / `deep-flow disable` | 支持深度估计的 Insight | 查询 `--json`；写入 `-y` | 切换 `perception_engine=depth/none` 并重启采集；Ego 四目会强制使用 none。 |
