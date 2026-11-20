@@ -112,7 +112,7 @@ This inventory includes only existing host looper_cli query/set entry points. Na
 | Pose covariance: `publish_pose_cov` | `sensor pose-cov show`, with `--json` | `sensor pose-cov enable` / `sensor pose-cov disable` | ROS VIO configuration, normally applied after restart; validate Ego restart integration. |
 | Stereo FPS: `fps` | `camera stereo show`, with `--json` | `camera stereo set --option FPS` or `--fps FPS`; FPS is one of 20/30/40/50 | CLI exists but requires legacy /api/camera-fps, absent from audited Insight 3/7/9 and Insight 9P. |
 | Central camera format: `format` | `camera central-camera show`, with `--json`; `camera central-camera list` for options | `camera central-camera set --option OPTION` | Insight with central RGB; use an exact option returned by the device. |
-| Depth: `enabled` / `perception_engine` | `deep-flow show`, with `--json` | `deep-flow enable` / `deep-flow disable` | Insight depth builds; writes only select depth/none. |
+| Depth: `enabled` / `perception_engine` | `deep-flow show`, with `--json` | `deep-flow enable` / `deep-flow disable` | Insight depth builds; use `deep-flow set both` to enable depth and detection together. |
 | Detection: `enabled`, `labelName` | `model-setting show`, with `--json` | `model-setting set --enable` or `model-setting set --disable`; `--label-name LABEL` may be used alone | Insight detection builds; enable/disable are exclusive, label may be set alone. |
 | Detection model readings: `currentModel`, `detectionModelFile` | `model-setting show`; `--json` for full fields | No CLI file-selection setter | detectionModelFile availability depends on backend version; unrelated to hand models. |
 | Hand detection: `enable_hand` | `hand show`, with `--json` | `hand enable` / `hand disable` | Current Ego integration only exposes the master switch, not thresholds, target limits or source camera. |
@@ -144,7 +144,7 @@ Clock, system information, monitoring, logs, OTA, lifecycle and upload/restore o
 | `insight start` / `insight stop` / `insight pause` | Insight service control | None | Requires Insight service scripts. Pause is legacy-only and absent from all three audited product backends; these commands do not replace Ego camera scripts. |
 | `camera stereo list` / `camera stereo show` / `camera stereo set` | Legacy stereo-FPS compatibility commands | Show: `--json`; set: `--option` or legacy `--fps`; `-y` | Accepts 20/30/40/50 fps through /api/camera-fps; no HDR, resolution or output encoding control. Audited Insight 3/7/9 and Insight 9P firmware does not register this legacy API; command availability is not firmware compatibility. |
 | `camera central-camera list` / `camera central-camera show` / `camera central-camera set` | Insight with a central RGB camera | Show: `--json`; set: `--option`, `-y` | Use the exact option returned by the device; this central RGB workflow does not apply to Insight 3 or Ego. |
-| `deep-flow show` / `deep-flow enable` / `deep-flow disable` | Insight with depth inference | `--json` for queries; `-y` for writes | Switch perception_engine between depth/none and restart capture; Ego quad mode forces none. |
+| `deep-flow show` / `deep-flow enable` / `deep-flow disable` | Insight with depth inference | `--json` for queries; `-y` for writes | Set the depth switch and restart capture; Ego quad mode forces none. |
 | `model-setting show` / `model-setting set` | Insight with object detection | Show: `--json`; set: `--enable` / `--disable`, `--label-name`, `--json`, `-y` | Control object detection and its label; no CLI model-file selector, and no hand-model control. |
 | `hand show` / `hand enable` / `hand disable` | Ego / EgoHalo | Show: `--json`; `-y` for writes | Only enable_hand is exposed. Writes restart capture and are rejected while recording; hand runtime/models and the API are required. |
 
@@ -165,6 +165,7 @@ Prefer the grouped form in the right column. Aliases do not add separate capabil
 ```bash
 curl -fsS http://169.254.10.1/api/stereo-config
 python3 looper_cli.py camera central-camera list
+python3 looper_cli.py deep-flow set both -y
 python3 looper_cli.py deep-flow show --json
 python3 looper_cli.py model-setting show --json
 ```
@@ -232,7 +233,7 @@ These fields are consumed by the application. Unless an existing HTTP/CLI route 
 | `stereo_publish_encoding` | Empty / `mono8` / `nv12` / `jpeg` | Insight stereo ROS | Empty keeps ProductInfo; JPEG opts into compressed stereo ROS output, not the UVC path. |
 | `rgb_publish_raw` / `rgb_raw_out_width` | bool / nonnegative integer; 0 keeps full width | Insight with RGB | Raw NV12 publishing and scaling width, separate from Ego quad codec selection. |
 | `debug_camera_param` | bool | Capture firmware supporting camera-parameter diagnostics | Enable camera-parameter diagnostic output at startup, not the normal image stream. |
-| `perception_engine` | `none` / `depth` / `detection` / `both` | Insight; Ego forces none | Existing deep-flow/model-setting commands expose only subsets; Ego hand detection is independent. |
+| `perception_engine` | `none` / `depth` / `detection` / `both` | Insight; Ego forces none | Use `deep-flow set <mode>` with firmware supporting combined mode; Ego hand detection is independent. |
 | `detection_model_file` / `detection_class_label` | Model path / string | Insight with object detection | CLI exposes the label but not model-path selection; this is not a hand-model setting. |
 | `publish_pose_cov` | bool | Shared ROS VIO | Mapped to sensor pose-cov; verify stored configuration and actual message covariance separately. |
 | `image_mask_bottom_ratio` | `0..0.999` | Shared VIO | Bottom mask ratio; 0 disables it. Applied to the VIO runtime configuration at startup. |

@@ -995,6 +995,40 @@ def deep_flow_show(args, session: DeviceSession) -> int:
     return 0
 
 
+def perception_engine_set(args, session: DeviceSession) -> int:
+    mode = args.mode
+    if not args.yes:
+        answer = input(f"Set perception_engine to {mode}? [y/N]: ").strip().lower()
+        if answer not in {"y", "yes"}:
+            log("Aborted by user")
+            return 1
+
+    def read_mode():
+        response = _device_json_get(session, DEEP_FLOW_ENDPOINT)
+        if isinstance(response, dict) and response.get("success"):
+            data = response.get("data")
+            if isinstance(data, dict):
+                value = data.get("perception_engine")
+                if value in ("none", "depth", "detection", "both"):
+                    return value
+        raise LooperCliError("Device did not return a recognized perception_engine mode")
+
+    current = read_mode()
+    for feature, endpoint in (("detection", MODEL_SETTING_ENDPOINT), ("depth", DEEP_FLOW_ENDPOINT)):
+        enabled = mode in (feature, "both")
+        if (current in (feature, "both")) == enabled:
+            continue
+        response = _device_json_post(session, endpoint, {"enabled": enabled}, timeout=30.0)
+        if not isinstance(response, dict) or not response.get("success"):
+            raise LooperCliError(f"Failed to update {feature} while setting perception_engine to {mode}")
+
+    actual = read_mode()
+    if actual != mode:
+        raise LooperCliError(f"Requested perception_engine={mode}, device reports {actual}. Check device firmware.")
+    log(f"perception_engine={actual}")
+    return 0
+
+
 def deep_flow_set(args, session: DeviceSession, enabled: bool) -> int:
     action = "enable" if enabled else "disable"
     if not args.yes:

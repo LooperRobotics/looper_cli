@@ -119,7 +119,7 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand show --json
 | 姿态协方差：`publish_pose_cov` | `sensor pose-cov show`，支持 `--json` | `sensor pose-cov enable` / `sensor pose-cov disable` | ROS VIO 配置；通常重启后应用，Ego 重启路径需适配。 |
 | 双目帧率：`fps` | `camera stereo show`，支持 `--json` | `camera stereo set --option FPS` 或 `--fps FPS`；FPS 为 20/30/40/50 之一 | 命令已实现，但依赖旧 /api/camera-fps；当前 Insight 3/7/9、Insight 9P 不提供该路由。 |
 | 中央相机格式：`format` | `camera central-camera show`，支持 `--json`；`camera central-camera list` 查选项 | `camera central-camera set --option OPTION` | 有中央 RGB 的 Insight，OPTION 使用设备返回的完整字符串。 |
-| 深度流：`enabled` / `perception_engine` | `deep-flow show`，支持 `--json` | `deep-flow enable` / `deep-flow disable` | 支持深度估计的 Insight；设置只切换 depth/none。 |
+| 深度流：`enabled` / `perception_engine` | `deep-flow show`，支持 `--json` | `deep-flow enable` / `deep-flow disable` | 支持深度估计的 Insight；可用 `deep-flow set both` 同时打开深度和检测。 |
 | 目标检测：`enabled`、`labelName` | `model-setting show`，支持 `--json` | `model-setting set --enable` 或 `model-setting set --disable`；标签用 `--label-name LABEL`，可单独设置 | 支持目标检测的 Insight；enable/disable 互斥，标签可单独设置。 |
 | 检测模型读数：`currentModel`、`detectionModelFile` | `model-setting show`；完整字段用 `--json` | 文件选择没有 CLI 设置参数 | 是否返回 detectionModelFile 取决于后端版本；不能与手部模型混用。 |
 | 手部检测：`enable_hand` | `hand show`，支持 `--json` | `hand enable` / `hand disable` | 当前按 Ego 接入；只设置总开关，不包含手部阈值、目标数或相机选择。 |
@@ -151,7 +151,7 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand show --json
 | `insight start` / `insight stop` / `insight pause` | Insight 服务控制 | 无 | 依赖 Insight 服务脚本；pause 仅为旧固件兼容入口，本次核对的 Insight 3/7/9、Insight 9P、Ego/EgoHalo 后端均未注册该接口。不要用来替代 Ego 采集脚本。 |
 | `camera stereo list` / `camera stereo show` / `camera stereo set` | 旧双目 FPS 接口兼容命令 | show：`--json`；set：`--option` 或兼容参数 `--fps`；`-y` | 当前只接受 20/30/40/50 fps，调用 `/api/camera-fps`；不设置 HDR、分辨率或输出编码。当前 Insight 3/7/9、Insight 9P 未注册这个旧 API，命令存在不等于目标固件可调用。 |
 | `camera central-camera list` / `camera central-camera show` / `camera central-camera set` | 有中央 RGB 的 Insight | show：`--json`；set：`--option`、`-y` | 选项来自设备；使用原样返回的字符串。Insight 3 和 Ego 无此中央 RGB 流程。 |
-| `deep-flow show` / `deep-flow enable` / `deep-flow disable` | 支持深度估计的 Insight | 查询 `--json`；写入 `-y` | 切换 `perception_engine=depth/none` 并重启采集；Ego 四目会强制使用 none。 |
+| `deep-flow show` / `deep-flow enable` / `deep-flow disable` | 支持深度估计的 Insight | 查询 `--json`；写入 `-y` | 设置深度开关 并重启采集；Ego 四目会强制使用 none。 |
 | `model-setting show` / `model-setting set` | 支持目标检测的 Insight | show：`--json`；set：`--enable` / `--disable`、`--label-name`、`--json`、`-y` | 目标检测模型开关及标签；没有 CLI 模型文件路径参数，也不控制手部模型。 |
 | `hand show` / `hand enable` / `hand disable` | Ego / EgoHalo | show：`--json`；写入 `-y` | 只读写 `enable_hand`；写入重启采集，录制中拒绝。需手部程序、模型及对应 OTA 接口。 |
 
@@ -172,6 +172,7 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand show --json
 ```bash
 curl -fsS http://169.254.10.1/api/stereo-config
 python3 looper_cli.py camera central-camera list
+python3 looper_cli.py deep-flow set both -y
 python3 looper_cli.py deep-flow show --json
 python3 looper_cli.py model-setting show --json
 ```
@@ -239,7 +240,7 @@ cat /userdata/install/share/insight_full/config/user_params.json
 | `stereo_publish_encoding` | 空值 / `mono8` / `nv12` / `jpeg` | Insight 双目 ROS | 空值沿用 ProductInfo；JPEG 为 ROS 双目压缩输出，UVC 不支持该 JPEG 路径。 |
 | `rgb_publish_raw` / `rgb_raw_out_width` | bool / 非负整数，0 为完整宽度 | 有 RGB 的 Insight | 原始 NV12 发布及缩放宽度；不等于四目编码切换。 |
 | `debug_camera_param` | bool | 支持相机参数调试输出的采集固件 | 启动时创建调试输出；不是普通图像流开关。 |
-| `perception_engine` | `none` / `depth` / `detection` / `both` | Insight；Ego 固定 none | 现有 deep-flow / model-setting 仅覆盖部分模式；Ego 的手部检测独立于此值。 |
+| `perception_engine` | `none` / `depth` / `detection` / `both` | Insight；Ego 固定 none | 使用 `deep-flow set <模式>`（需要支持组合模式的服务端）；Ego 的手部检测独立于此值。 |
 | `detection_model_file` / `detection_class_label` | 模型路径 / 字符串 | 支持目标检测的 Insight | CLI 已接入标签；模型路径尚无命令参数，不能填写为 hand 模型。 |
 | `publish_pose_cov` | bool | ROS VIO 共用 | CLI 对应 sensor pose-cov；查询配置与运行中消息是否携带协方差需分别确认。 |
 | `image_mask_bottom_ratio` | `0..0.999` | 共用 VIO | 底部遮罩比例，0 关闭；启动时写入 VIO 运行配置。 |

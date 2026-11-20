@@ -19,6 +19,7 @@ from looper_cli.device import (
     dds_set,
     dds_show,
     deep_flow_set,
+    perception_engine_set,
     deep_flow_show,
     device_versions_show,
     fetch_logs,
@@ -160,6 +161,10 @@ def command_camera_central_set(args) -> int:
 
 def command_deep_flow_show(args) -> int:
     return deep_flow_show(args, DeviceSession(args.device_base_url))
+
+
+def command_perception_engine_set(args) -> int:
+    return perception_engine_set(args, DeviceSession(args.device_base_url))
 
 
 def command_deep_flow_enable(args) -> int:
@@ -1263,6 +1268,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the raw deep flow JSON response",
     )
     deep_flow_show_parser.set_defaults(func=command_deep_flow_show)
+    engine_parser = deep_flow_subparsers.add_parser(
+        "set", help="Set the perception_engine mode on the device"
+    )
+    engine_parser.add_argument("mode", choices=("none", "depth", "detection", "both"))
+    engine_parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation")
+    engine_parser.set_defaults(func=command_perception_engine_set)
     deep_flow_enable_parser = deep_flow_subparsers.add_parser(
         "enable",
         help="Enable the deep flow switch",
