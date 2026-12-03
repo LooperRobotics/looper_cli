@@ -5,6 +5,7 @@ from urllib.error import HTTPError, URLError
 from looper_cli import CLI_VERSION, DEFAULT_PER_PAGE, PB_BASE_URL, PRODUCT_NAME
 from looper_cli.device import (
     DeviceSession,
+    QUAD_FORMATS,
     calibration_set_mode,
     calibration_status,
     calibration_upload,
@@ -16,24 +17,35 @@ from looper_cli.device import (
     camera_stereo_list,
     camera_stereo_set,
     camera_stereo_show,
+    compatibility_mode_set,
+    compatibility_mode_show,
     dds_set,
     dds_show,
     deep_flow_set,
     perception_engine_set,
     deep_flow_show,
+    device_mode_set,
+    device_mode_show,
     device_versions_show,
+    fan_speed_show,
     fetch_logs,
     hand_set,
     hand_show,
     insightfull_pause,
     insightfull_start,
+    insightfull_status,
     insightfull_stop,
     model_setting_set,
     model_setting_show,
+    model_write,
     monitor_status,
     network_set,
     network_show,
+    ntp_server_set,
+    ntp_server_show,
     print_current_status,
+    quad_format_set,
+    quad_format_show,
     reboot_device,
     ros_domain_id_set,
     ros_domain_id_show,
@@ -51,6 +63,7 @@ from looper_cli.device import (
 from looper_cli.errors import CommandNotImplementedError, LooperCliError
 from looper_cli.ota import print_release_list, run_ota_upgrade
 from looper_cli.output import log
+from looper_cli.recordings import recording_download, recording_list, recording_upload
 
 
 class CliHelpFormatter(argparse.RawDescriptionHelpFormatter):
@@ -65,6 +78,18 @@ def _help_text(description: str, examples: list[str] | None = None) -> dict:
     if examples:
         kwargs["epilog"] = "Examples:\n  " + "\n  ".join(examples)
     return kwargs
+
+
+def _device_command(handler):
+    def run(args):
+        return handler(args, DeviceSession(args.device_base_url))
+    return run
+
+
+def _add_device_show(subparsers, name, description, handler):
+    command = subparsers.add_parser(name, help=description)
+    command.add_argument("--json", action="store_true", help="Print the raw JSON response")
+    command.set_defaults(func=_device_command(handler))
 
 
 def _resolve_help_parser(
@@ -175,22 +200,16 @@ def command_deep_flow_disable(args) -> int:
     return deep_flow_set(args, DeviceSession(args.device_base_url), enabled=False)
 
 
-def _hand_session(args) -> DeviceSession:
-    # An explicit target must never fall back to a different reachable device.
-    target = args.device_base_url.rstrip("/") if args.device_base_url else None
-    return DeviceSession(target, resolved_base_url=target)
-
-
 def command_hand_show(args) -> int:
-    return hand_show(args, _hand_session(args))
+    return hand_show(args, DeviceSession(args.device_base_url))
 
 
 def command_hand_enable(args) -> int:
-    return hand_set(args, _hand_session(args), enabled=True)
+    return hand_set(args, DeviceSession(args.device_base_url), enabled=True)
 
 
 def command_hand_disable(args) -> int:
-    return hand_set(args, _hand_session(args), enabled=False)
+    return hand_set(args, DeviceSession(args.device_base_url), enabled=False)
 
 
 def command_model_setting_show(args) -> int:
@@ -362,69 +381,6 @@ def build_parser() -> argparse.ArgumentParser:
     help_parser.add_argument(
         "topic",
         nargs="*",
-        choices=[
-            "help",
-            "current",
-            "list",
-            "upgrade",
-            "device",
-            "current",
-            "versions",
-            "ota",
-            "list",
-            "upgrade",
-            "network",
-            "show",
-            "set",
-            "dds",
-            "show",
-            "set",
-            "cyclonedds",
-            "fastrtps",
-            "monitor",
-            "status",
-            "system",
-            "reboot",
-            "recovery",
-            "info",
-            "calibration",
-            "status",
-            "enable",
-            "disable",
-            "upload",
-            "restore",
-            "camera",
-            "fps",
-            "deep-flow",
-            "hand",
-            "enable",
-            "disable",
-            "logs",
-            "fetch",
-            "time",
-            "show",
-            "sync",
-            "insight",
-            "start",
-            "pause",
-            "stop",
-            "ros",
-            "domain-id",
-            "topic",
-            "set",
-            "node-name",
-            "camera-namespace",
-            "camera-name",
-            "looper",
-            "control",
-            "insight-start",
-            "insight-pause",
-            "insight-stop",
-            "restore",
-            "shallow",
-            "deep",
-            "recovery",
-        ],
         help="Optional command path, for example: ota upgrade, network set, restore deep",
     )
     help_parser.set_defaults(func=help_command)
@@ -518,6 +474,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     device_versions.set_defaults(func=command_device_versions)
 
+    mode_parser = device_subparsers.add_parser(
+        "mode", help="Show or switch the device mode on supported Insight 9P/9G devices"
+    )
+    mode_subparsers = mode_parser.add_subparsers(dest="mode_command", required=True)
+    _add_device_show(mode_subparsers, "show", "Show configured, running and available modes", device_mode_show)
+    mode_set = mode_subparsers.add_parser("set", help="Switch to a mode reported by the device")
+    mode_set.add_argument("mode", help="A mode listed by 'device mode show'")
+    mode_set.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
+    mode_set.set_defaults(func=_device_command(device_mode_set))
+
     network_parser = subparsers.add_parser(
         "network",
         help="Network configuration commands",
@@ -525,8 +491,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Show or update device IP configuration.",
             [
                 "python3 looper_cli.py network show",
+                "python3 looper_cli.py network show --interface eth0",
                 "python3 looper_cli.py network set --segment 20 -y",
-                "python3 looper_cli.py network set --master-ip 169.254.20.1 --slave-ip 169.254.20.2 -y",
+                "python3 looper_cli.py network set --interface eth0 --device-ip 192.168.20.10 --gateway 192.168.20.1 -y",
             ],
         ),
     )
@@ -542,6 +509,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     network_show_parser.set_defaults(func=command_network_show)
+    network_show_parser.add_argument(
+        "--interface", choices=("usb0", "eth0"), help="Network interface (default: USB)"
+    )
     network_set_parser = network_subparsers.add_parser(
         "set",
         help="Update IP configuration",
@@ -550,8 +520,12 @@ def build_parser() -> argparse.ArgumentParser:
             [
                 "python3 looper_cli.py network set --segment 20 -y",
                 "python3 looper_cli.py network set --master-ip 169.254.20.1 --slave-ip 169.254.20.2 -y",
+                "python3 looper_cli.py network set --interface eth0 --device-ip 192.168.20.10 --gateway 192.168.20.1 -y",
             ],
         ),
+    )
+    network_set_parser.add_argument(
+        "--interface", choices=("usb0", "eth0"), help="Network interface (default: USB)"
     )
     network_group = network_set_parser.add_mutually_exclusive_group(required=True)
     network_group.add_argument(
@@ -560,12 +534,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     network_group.add_argument(
         "--master-ip",
-        help="Explicit master IP; requires --slave-ip",
+        help="Legacy USB alias for --device-ip",
     )
-    network_set_parser.add_argument(
+    network_group.add_argument("--device-ip", help="New IP address of the device")
+    network_peer = network_set_parser.add_mutually_exclusive_group()
+    network_peer.add_argument(
         "--slave-ip",
-        help="Explicit slave IP; required with --master-ip",
+        help="Legacy USB alias for --host-ip",
     )
+    network_peer.add_argument("--host-ip", help="USB host IP address")
+    network_peer.add_argument("--gateway", help="Default gateway for eth0")
     network_set_parser.add_argument(
         "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
     )
@@ -855,6 +833,17 @@ def build_parser() -> argparse.ArgumentParser:
         "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
     )
     time_sync_parser.set_defaults(func=command_system_sync_time)
+
+    ntp_parser = time_subparsers.add_parser("ntp-server", help="Show or change the NTP server address")
+    ntp_subparsers = ntp_parser.add_subparsers(dest="ntp_command", required=True)
+    _add_device_show(ntp_subparsers, "show", "Show the NTP server address on supported devices", ntp_server_show)
+    ntp_set = ntp_subparsers.add_parser("set", help="Set an IPv4 address or use automatic selection")
+    ntp_address = ntp_set.add_mutually_exclusive_group(required=True)
+    ntp_address.add_argument("address", nargs="?", help="NTP server IPv4 address")
+    ntp_address.add_argument("--automatic", action="store_true", help="Clear the address for automatic selection")
+    ntp_set.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
+    ntp_set.set_defaults(func=_device_command(ntp_server_set))
+
     insight_parser = subparsers.add_parser(
         "insight",
         help="Insightfull control commands",
@@ -886,11 +875,12 @@ def build_parser() -> argparse.ArgumentParser:
         "stop",
         help="Stop insightfull",
         **_help_text(
-            "Stop Insightfull. Falls back to pause endpoints on older firmware.",
+            "Stop Insightfull through the Web control endpoint.",
             ["python3 looper_cli.py insight stop"],
         ),
     )
     insight_stop_parser.set_defaults(func=command_insight_stop)
+    _add_device_show(insight_subparsers, "status", "Show whether Insightfull is running", insightfull_status)
     looper_parser = subparsers.add_parser(
         "looper",
         help="Looper control commands",
@@ -1121,9 +1111,7 @@ def build_parser() -> argparse.ArgumentParser:
         **_help_text(
             "Upload a calibration parameter file to the device.",
             [
-                "python3 looper_cli.py calibration upload calibration.json",
-                "python3 looper_cli.py calibration upload calibration.json --endpoint /api/calibration/upload",
-                "python3 looper_cli.py calibration upload calibration.json --endpoint /api/upload",
+                "python3 looper_cli.py calibration upload calibration.yaml",
             ],
         ),
     )
@@ -1132,7 +1120,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     calibration_upload_parser.add_argument(
         "--endpoint",
-        help="Optional explicit device API path for calibration upload, for example /api/calibration/upload",
+        help="Explicit upload API path for custom firmware (default: /api/upload)",
     )
     calibration_upload_parser.set_defaults(func=command_calibration_upload)
 
@@ -1140,11 +1128,11 @@ def build_parser() -> argparse.ArgumentParser:
         "camera",
         help="Camera configuration commands",
         **_help_text(
-            "Inspect or update stereo and central camera configuration.",
+            "Inspect or update stereo, central and EgoHalo quad camera configuration.",
             [
                 "python3 looper_cli.py camera stereo show",
                 "python3 looper_cli.py camera stereo list",
-                "python3 looper_cli.py camera stereo set --option 30 -y",
+                "python3 looper_cli.py camera stereo set --option 'mono8 544x640 30fps' --hdr on -y",
                 "python3 looper_cli.py camera central-camera show",
                 "python3 looper_cli.py camera central-camera list",
                 "python3 looper_cli.py camera central-camera set --option 'mjpg 1088x1920 30fps' -y",
@@ -1184,13 +1172,17 @@ def build_parser() -> argparse.ArgumentParser:
         "set",
         help="Set the stereo camera config",
     )
-    stereo_set_parser.add_argument(
+    stereo_option = stereo_set_parser.add_mutually_exclusive_group()
+    stereo_option.add_argument(
         "--option",
-        help="Stereo camera option to select, for example 20/30/40/50 or a descriptive string",
+        help="Full format from 'camera stereo list', or a frame rate that uniquely matches one format",
+    )
+    stereo_option.add_argument(
+        "--fps",
+        help="Select a format by frame rate when it matches exactly one option",
     )
     stereo_set_parser.add_argument(
-        "--fps",
-        help="Compatibility alias for --option",
+        "--hdr", choices=("on", "off"), help="Set HDR on supported Insight cameras"
     )
     stereo_set_parser.add_argument(
         "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
@@ -1235,6 +1227,14 @@ def build_parser() -> argparse.ArgumentParser:
         "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
     )
     central_set_parser.set_defaults(func=command_camera_central_set)
+
+    quad_parser = camera_subparsers.add_parser("quad", help="EgoHalo quad video encoding")
+    quad_subparsers = quad_parser.add_subparsers(dest="quad_command", required=True)
+    _add_device_show(quad_subparsers, "show", "Show the saved and active video format", quad_format_show)
+    quad_set = quad_subparsers.add_parser("set", help="Set the quad format and restart the camera service")
+    quad_set.add_argument("format", choices=QUAD_FORMATS)
+    quad_set.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
+    quad_set.set_defaults(func=_device_command(quad_format_set))
 
     deep_flow_parser = subparsers.add_parser(
         "deep-flow",
@@ -1394,6 +1394,44 @@ def build_parser() -> argparse.ArgumentParser:
         "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
     )
     model_setting_set_parser.set_defaults(func=command_model_setting_set)
+
+    model_file = model_setting_subparsers.add_parser(
+        "write", help="Upload and select a local detection model file"
+    )
+    model_file.add_argument("file", help="Path to the model file")
+    model_file.add_argument("--customer-id", help="Customer ID supplied with the model")
+    model_file.add_argument("--job-id", help="Job ID supplied with the model")
+    model_file.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
+    model_file.set_defaults(func=_device_command(model_write))
+
+    compatibility = subparsers.add_parser("compatibility", help="RealSense compatibility mode")
+    compatibility_subparsers = compatibility.add_subparsers(dest="compatibility_command", required=True)
+    _add_device_show(compatibility_subparsers, "show", "Show RealSense compatibility mode", compatibility_mode_show)
+    for action in ("enable", "disable"):
+        toggle = compatibility_subparsers.add_parser(action, help=f"{action.capitalize()} compatibility mode")
+        toggle.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
+        toggle.set_defaults(func=_device_command(compatibility_mode_set))
+
+    fan = subparsers.add_parser("fan", help="Read the EgoHalo fan speed")
+    fan_subparsers = fan.add_subparsers(dest="fan_command", required=True)
+    _add_device_show(fan_subparsers, "show", "Show current fan speed and control mode", fan_speed_show)
+
+    recordings = subparsers.add_parser("recordings", help="List, download and upload EgoHalo recordings")
+    recording_subparsers = recordings.add_subparsers(dest="recording_command", required=True)
+    recording_list_parser = recording_subparsers.add_parser("list", help="List recordings and their files")
+    recording_list_parser.add_argument("--json", action="store_true", help="Print the raw recording manifest")
+    download = recording_subparsers.add_parser("download", help="Save one recording file locally")
+    download.add_argument("recording_id", help="Recording ID from 'recordings list'")
+    download.add_argument("file", help="File name from 'recordings list'")
+    download.add_argument("--output", required=True, help="Path for the downloaded file")
+    upload = recording_subparsers.add_parser("upload", help="Upload a recording to the Data Upload cloud")
+    upload.add_argument("recording_id", help="Recording ID from 'recordings list'")
+    upload.add_argument("-y", "--yes", action="store_true", help="Skip the upload confirmation prompt")
+    for command, handler in (
+        (recording_list_parser, recording_list), (download, recording_download), (upload, recording_upload)
+    ):
+        command.add_argument("--prompt-pair-code", action="store_true", help="Prompt for the device pairing code")
+        command.set_defaults(func=_device_command(handler))
 
     sensor_parser = subparsers.add_parser(
         "sensor",

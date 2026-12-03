@@ -16,7 +16,7 @@ import textwrap
 from datetime import datetime
 from typing import Dict, Iterable, List, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -696,9 +696,23 @@ def get_device_version(device_base_url: str, timeout: float = 5.0) -> Optional[s
 
 
 def resolve_device_base_url(configured_url: Optional[str] = None) -> str:
+    if configured_url is not None:
+        target = normalize_device_base_url(configured_url.strip())
+        try:
+            parsed = urlsplit(target)
+            if (
+                parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.query or parsed.fragment
+            ):
+                raise ValueError
+            _ = parsed.port
+        except ValueError as exc:
+            raise OtaError(
+                "Provide a valid HTTP or HTTPS device URL with --device-base-url"
+            ) from exc
+        return target
+
     candidates = []
-    if configured_url:
-        candidates.append(normalize_device_base_url(configured_url))
     for candidate in DEVICE_BASE_URL_CANDIDATES:
         normalized = normalize_device_base_url(candidate)
         if normalized not in candidates:

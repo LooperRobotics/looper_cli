@@ -1,38 +1,33 @@
 import concurrent.futures
+import hashlib
 import json
 from dataclasses import dataclass
+from http.client import HTTPException
 import os
 import re
-import statistics
 import time
 from typing import Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 from looper_cli import DEFAULT_DEVICE_BASE_URLS, DEVICE_DETECTION_TIMEOUT, PRODUCT_NAME
 from looper_cli.device_logs import DeviceLogStreamer
 from looper_cli.errors import LooperCliError
 from looper_cli.http import (
-    DEFAULT_HEADERS,
     build_headers,
     http_get_bytes,
     http_json,
-    http_post_bytes,
 )
 from looper_cli.output import log
 
 
 CALIBRATION_MODE_ENDPOINT = "/api/mode"
-CALIBRATION_UPLOAD_CANDIDATES = [
-    "/api/calibration/upload",
-    "/api/calibration/params",
-    "/api/calibration",
-    "/api/calibration-params/upload",
-    "/api/upload",
-]
+CALIBRATION_UPLOAD_ENDPOINT = "/api/upload"
 RESTORE_ENDPOINT = "/api/restore"
 CAMERA_FPS_ENDPOINT = "/api/camera-fps"
+STEREO_CONFIG_ENDPOINT = "/api/stereo-config"
+STEREO_FORMAT_ENDPOINT = "/api/stereo-format"
 CAMERA_FORMAT_ENDPOINT = "/api/camera-format"
 CAMERA_FORMAT_OPTIONS_ENDPOINT = "/api/camera-format-options"
 DEEP_FLOW_ENDPOINT = "/api/deep-flow"
@@ -41,12 +36,15 @@ MODEL_SETTING_ENDPOINT = "/api/model-setting"
 SENSOR_POSE_COV_ENDPOINT = "/api/sensor-pose-cov"
 ROS_DOMAIN_ID_ENDPOINT = "/api/ros-domain-id"
 CAMERA_CONFIG_ENDPOINT = "/api/camera-config"
-REBOOT_ENDPOINT_CANDIDATES = [
-    "/api/reboot",
-    "/api/cli-reboot",
-    "/api/system/reboot",
-    "/api/system-reboot",
-]
+DEVICE_MODE_ENDPOINT = "/api/device-mode"
+COMPATIBILITY_MODE_ENDPOINT = "/api/compatibility-mode"
+INSIGHT_STATUS_ENDPOINT = "/api/insight-status"
+QUAD_FORMAT_ENDPOINT = "/api/quad-video-format"
+QUAD_FORMATS = ("h264", "h265", "mjpeg")
+FAN_SPEED_ENDPOINT = "/api/fan-speed"
+WRITE_MODEL_ENDPOINT = "/api/write-model"
+MODEL_FILE_LIMIT = 64 * 1024 * 1024
+REBOOT_ENDPOINT = "/api/reboot"
 LOG_DOWNLOAD_CANDIDATES = [
     "/api/system-logs/download",
     "/api/system/logs/download",
@@ -54,6 +52,7 @@ LOG_DOWNLOAD_CANDIDATES = [
     "/api/logs/export",
 ]
 IP_CONFIG_ENDPOINT = "/api/ip-config"
+IP_SUBNET_MASK = "255.255.255.0"
 DDS_TYPE_ENDPOINT = "/api/dds-type"
 SYSTEM_TIME_ENDPOINT = "/api/system-time"
 CPU_MONITOR_ENDPOINT = "/api/cpu-monitor"
@@ -62,37 +61,18 @@ SYSTEM_INFO_ENDPOINT = "/api/system-info"
 TIME_SYNC_PING_ENDPOINT = "/api/time-sync/ping"
 TIME_SYNC_SETTING_ENDPOINT = "/api/time-sync-setting"
 SET_TIME_V2_ENDPOINT = "/api/set-time-v2"
-INSIGHT_START_ENDPOINT_CANDIDATES = [
-    "/api/insight-start",
-    "/api/cli-insight-start",
-]
+INSIGHT_START_ENDPOINT = "/api/insight-start"
 INSIGHT_PAUSE_ENDPOINT_CANDIDATES = [
     "/api/insight-pause",
     "/api/cli-insight-pause",
 ]
-INSIGHT_STOP_ENDPOINT_CANDIDATES = [
-    "/api/insight-stop",
-    "/api/cli-insight-stop",
-    *INSIGHT_PAUSE_ENDPOINT_CANDIDATES,
-]
+INSIGHT_STOP_ENDPOINT = "/api/insight-stop"
 OTA_DEVICE_VERSIONS_ENDPOINT = "/api/ota/device-versions"
 SYSTEM_RECOVERY_ENDPOINT = "/api/system/recovery"
 
 
 def normalize_device_base_url(url: str) -> str:
     return url.rstrip("/")
-
-
-def normalize_stereo_camera_option(option: str) -> str:
-    value = str(option or "").strip()
-    if not value:
-        return ""
-    match = re.search(r"(\d+)\s*fps", value.lower())
-    if match:
-        return match.group(1)
-    if value.isdigit():
-        return value
-    return value
 
 
 def normalize_central_camera_option(option: str) -> str:
@@ -113,9 +93,23 @@ def get_device_version(device_base_url: str, timeout: float = 5.0) -> Optional[s
 
 
 def resolve_device_base_url(configured_url: Optional[str] = None) -> str:
+    if configured_url is not None:
+        target = normalize_device_base_url(configured_url.strip())
+        try:
+            parsed = urlsplit(target)
+            if (
+                parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.query or parsed.fragment
+            ):
+                raise ValueError
+            _ = parsed.port
+        except ValueError as exc:
+            raise LooperCliError(
+                "Provide a valid HTTP or HTTPS device URL with --device-base-url"
+            ) from exc
+        return target
+
     candidates = []
-    if configured_url:
-        candidates.append(normalize_device_base_url(configured_url))
     for candidate in DEFAULT_DEVICE_BASE_URLS:
         normalized = normalize_device_base_url(candidate)
         if normalized not in candidates:
@@ -229,11 +223,309 @@ def _print_key_values(title: str, entries: list[tuple[str, object]]) -> None:
         print(f"{key:<16}: {value}")
 
 
-def network_show(_args, session: DeviceSession) -> int:
-    payload = _device_json_get(session, IP_CONFIG_ENDPOINT)
+def _settings_data(payload, operation: str) -> dict:
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        message = payload.get("message") if isinstance(payload, dict) else None
+        raise LooperCliError(f"{operation}: {message or 'request rejected'}")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise LooperCliError(f"{operation}: invalid response data")
+    return data
+
+
+def _confirm_change(args, message: str) -> bool:
+    if args.yes or input(f"{message} [y/N]: ").strip().lower() in {"y", "yes"}:
+        return True
+    log("Aborted by user")
+    return False
+
+
+def _device_mode_data(payload, operation: str) -> dict:
+    data = _settings_data(payload, operation)
+    modes = data.get("availableModes")
+    if not isinstance(modes, list) or not modes or not all(isinstance(mode, str) and mode for mode in modes):
+        raise LooperCliError("The device did not report available modes")
+    return data
+
+
+def _print_device_mode(data: dict) -> None:
+    _print_key_values("Device Mode", [
+        ("Configured Mode", data.get("mode", "unknown")),
+        ("Running Mode", data.get("running", "unknown")),
+        ("Source", data.get("source", "unknown")),
+        ("Available Modes", ", ".join(data["availableModes"])),
+    ])
+
+
+def device_mode_show(args, session: DeviceSession) -> int:
+    payload = _device_json_get(session, DEVICE_MODE_ENDPOINT, timeout=8.0)
+    data = _device_mode_data(payload, "Cannot read device mode")
+    if args.json:
+        print_json(payload)
+    else:
+        _print_device_mode(data)
+    return 0
+
+
+def device_mode_set(args, session: DeviceSession) -> int:
+    current = _device_mode_data(
+        _device_json_get(session, DEVICE_MODE_ENDPOINT, timeout=8.0), "Cannot read device mode"
+    )
+    mode = args.mode.strip().lower()
+    if mode not in current["availableModes"]:
+        modes = ", ".join(current["availableModes"])
+        raise LooperCliError(f"Mode '{mode}' is unavailable. Available modes: {modes}")
+    if current.get("mode") == mode:
+        _print_device_mode(current)
+        return 0
+    if not _confirm_change(args, f"Switch the device to {mode.upper()}? The connection may drop."):
+        return 1
+    try:
+        payload = _device_json_post(session, DEVICE_MODE_ENDPOINT, {"mode": mode}, timeout=95.0)
+    except HTTPError:
+        raise
+    except (OSError, HTTPException, ValueError):
+        # The device may be rebuilding its USB interface. Read back the mode
+        # without sending a second switch command.
+        log("Connection interrupted. Checking the current device mode.")
+        for _ in range(20):
+            time.sleep(2)
+            try:
+                current = _device_mode_data(
+                    _device_json_get(session, DEVICE_MODE_ENDPOINT, timeout=8.0), "Cannot read device mode"
+                )
+            except (OSError, HTTPException, ValueError, LooperCliError) as error:
+                if isinstance(error, HTTPError):
+                    error.close()
+                continue
+            if current.get("source") == "sw" and current.get("mode") == current.get("running") == mode:
+                _print_device_mode(current)
+                return 0
+        raise LooperCliError("Could not confirm the mode change. Reconnect and run 'device mode show'.")
+
+    current = _device_mode_data(payload, "Cannot switch device mode")
+    if current.get("source") != "sw" or current.get("mode") != mode:
+        raise LooperCliError("The device did not confirm the selected mode")
+    _print_device_mode(current)
+    return 0
+
+
+def ntp_server_show(args, session: DeviceSession) -> int:
+    payload = _device_json_get(session, TIME_SYNC_SETTING_ENDPOINT)
+    data = _settings_data(payload, "Cannot read NTP settings")
+    if data.get("ntpServerSupported") is not True or not isinstance(data.get("ntpServer"), str):
+        raise LooperCliError("This device does not expose an NTP server setting")
+    if args.json:
+        print_json(payload)
+    else:
+        _print_key_values("NTP Configuration", [("NTP Server", data["ntpServer"] or "automatic")])
+    return 0
+
+
+def ntp_server_set(args, session: DeviceSession) -> int:
+    address = "" if args.automatic else args.address.strip()
+    if not args.automatic and not address:
+        raise LooperCliError("Provide an IPv4 address or pass --automatic")
+    current = _device_json_get(session, TIME_SYNC_SETTING_ENDPOINT)
+    if _settings_data(current, "Cannot read NTP settings").get("ntpServerSupported") is not True:
+        raise LooperCliError("This device does not expose an NTP server setting")
+    if not _confirm_change(args, f"Set NTP server to {address or 'automatic'}?"):
+        return 1
+    payload = _device_json_post(session, TIME_SYNC_SETTING_ENDPOINT, {"ntpServer": address})
+    data = _settings_data(payload, "Cannot save NTP server")
+    if not isinstance(data.get("ntpServer"), str) or data["ntpServer"] != address:
+        raise LooperCliError("The device did not confirm the NTP server setting")
+    log(payload.get("message") or "NTP server saved")
+    _print_key_values("NTP Configuration", [("NTP Server", data["ntpServer"] or "automatic")])
+    return 0
+
+
+def insightfull_status(args, session: DeviceSession) -> int:
+    payload = _device_json_get(session, INSIGHT_STATUS_ENDPOINT)
+    data = _settings_data(payload, "Cannot read Insightfull status")
+    if not isinstance(data.get("enabled"), bool):
+        raise LooperCliError("Invalid Insightfull status response")
+    if args.json:
+        print_json(payload)
+    else:
+        _print_key_values("Device Sleep/Wakeup", [("Insightfull", "running" if data["enabled"] else "stopped")])
+    return 0
+
+
+def compatibility_mode_show(args, session: DeviceSession) -> int:
+    payload = _device_json_get(session, COMPATIBILITY_MODE_ENDPOINT)
+    data = _settings_data(payload, "Cannot read compatibility mode")
+    if not isinstance(data.get("compatibilityMode"), bool):
+        raise LooperCliError("Invalid compatibility mode response")
+    if args.json:
+        print_json(payload)
+    else:
+        _print_key_values("RealSense Compatibility", [
+            ("Compatibility Mode", "enabled" if data["compatibilityMode"] else "disabled")
+        ])
+    return 0
+
+
+def compatibility_mode_set(args, session: DeviceSession) -> int:
+    action = args.compatibility_command
+    if not _confirm_change(args, f"{action.capitalize()} RealSense compatibility? The camera service will restart."):
+        return 1
+    payload = _device_json_post(session, COMPATIBILITY_MODE_ENDPOINT, {"action": action})
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        message = payload.get("message") if isinstance(payload, dict) else None
+        raise LooperCliError(f"Cannot change compatibility mode: {message or 'request rejected'}")
+    log(payload.get("message") or "Compatibility mode saved")
+    return 0
+
+
+def _print_quad_format(data: dict) -> None:
+    configured = data.get("format")
+    if configured not in (*QUAD_FORMATS, "unknown"):
+        raise LooperCliError("The device did not report a valid quad video format")
+    entries = [
+        ("Configured Format", configured),
+        ("Active Format", data.get("active_format") or "unconfirmed"),
+    ]
+    if data.get("switching") is True:
+        entries.append(("Status", "switching"))
+    elif data.get("applied") is True and data.get("active_format") == configured:
+        entries.append(("Status", "applied"))
+    elif data.get("saved") is True and data.get("restarted") is True:
+        entries.append(("Status", "saved and restarted, awaiting output verification"))
+    else:
+        entries.append(("Status", "output unconfirmed"))
+    _print_key_values("Quad Video Format", entries)
+
+
+def quad_format_show(args, session: DeviceSession) -> int:
+    payload = _device_json_get(session, QUAD_FORMAT_ENDPOINT, timeout=5.0)
+    data = _settings_data(payload, "Cannot read quad video format")
+    if args.json:
+        print_json(payload)
+    else:
+        _print_quad_format(data)
+    return 0
+
+
+def quad_format_set(args, session: DeviceSession) -> int:
+    if not _confirm_change(args, f"Set quad video format to {args.format}? The camera service will restart."):
+        return 1
+    try:
+        payload = _device_json_post(session, QUAD_FORMAT_ENDPOINT, {"format": args.format}, timeout=90.0)
+    except HTTPError:
+        raise
+    except (OSError, HTTPException, ValueError):
+        try:
+            payload = _device_json_get(session, QUAD_FORMAT_ENDPOINT, timeout=5.0)
+            current = _settings_data(payload, "Cannot read quad video format")
+            _print_quad_format(current)
+            if current.get("format") == current.get("active_format") == args.format and current.get("applied") is True:
+                return 0
+        except (OSError, HTTPException, ValueError, LooperCliError) as error:
+            if isinstance(error, HTTPError):
+                error.close()
+        raise LooperCliError("Format change is unconfirmed. Check with 'camera quad show'.")
+
+    current = _settings_data(payload, "Cannot set quad video format")
+    if current.get("format") != args.format or current.get("saved") is not True or current.get("restarted") is not True:
+        raise LooperCliError("The device did not confirm saving and restarting. Check with 'camera quad show'.")
+    _print_quad_format(current)
+    return 0
+
+
+def fan_speed_show(args, session: DeviceSession) -> int:
+    payload = _device_json_get(session, FAN_SPEED_ENDPOINT, timeout=5.0)
+    data = _settings_data(payload, "Cannot read fan speed")
+    percent, pwm, mode = data.get("percent"), data.get("pwm"), data.get("mode")
+    if (
+        type(pwm) is not int or not 0 <= pwm <= 255
+        or type(percent) is not int or percent != (pwm * 100 + 127) // 255
+        or mode not in ("auto", "manual", "full", "disabled", "unknown")
+    ):
+        raise LooperCliError("Invalid fan speed response")
+    if args.json:
+        print_json(payload)
+    else:
+        _print_key_values("Fan Speed", [("Current Speed", f"{percent}%"), ("Mode", mode)])
+    return 0
+
+
+def model_write(args, session: DeviceSession) -> int:
+    filename = os.path.basename(args.file)
+    if not filename or filename == "." or ".." in filename:
+        raise LooperCliError("Provide a valid model filename")
+    try:
+        with open(args.file, "rb") as model:
+            content = model.read(MODEL_FILE_LIMIT + 1)
+    except OSError as error:
+        raise LooperCliError(f"Cannot read model file: {error.strerror or error}") from error
+    if not 0 < len(content) <= MODEL_FILE_LIMIT:
+        raise LooperCliError("The model file must contain between 1 byte and 64 MiB")
+    target = session.ensure_resolved()
+    if not _confirm_change(args, f"Write {filename} to {target}? The camera service will restart."):
+        return 1
+    metadata = {
+        "filename": filename,
+        "size": len(content),
+        "sha256": hashlib.sha256(content).hexdigest(),
+    }
+    if args.customer_id:
+        metadata["customerId"] = args.customer_id
+    if args.job_id:
+        metadata["jobId"] = args.job_id
+    try:
+        payload = http_json(
+            _device_url(session, f"{WRITE_MODEL_ENDPOINT}?{urlencode(metadata)}"),
+            method="POST", data=content,
+            headers={"Content-Type": "application/octet-stream"}, timeout=120.0,
+        )
+    except HTTPError:
+        raise
+    except (OSError, HTTPException, ValueError) as error:
+        raise LooperCliError("Model write is unconfirmed. Check 'model-setting show' before retrying.") from error
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        message = payload.get("message") if isinstance(payload, dict) else None
+        raise LooperCliError(f"Cannot write model: {message or 'request rejected'}")
+    log(payload.get("message") or "Model file written successfully")
+    return 0
+
+
+def _read_network_config(session: DeviceSession, interface: Optional[str]) -> dict:
+    path = IP_CONFIG_ENDPOINT
+    if interface:
+        path = f"{path}?{urlencode({'interface': interface})}"
+    payload = _device_json_get(session, path)
     if not isinstance(payload, dict) or not payload.get("success"):
         raise LooperCliError("Failed to read IP configuration")
-    data = payload.get("data") or {}
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise LooperCliError("Invalid IP configuration response")
+    selected = data.get("interface")
+    if selected is None and "masterIp" in data and "slaveIp" in data:
+        selected = "usb0"
+    if selected != (interface or "usb0"):
+        raise LooperCliError(
+            f"The device did not return IP configuration for {interface or 'usb0'}"
+        )
+    return data
+
+
+def network_show(args, session: DeviceSession) -> int:
+    data = _read_network_config(session, args.interface)
+    if data.get("interface"):
+        is_ethernet = data["interface"] == "eth0"
+        peer_label, peer_field = ("Gateway", "gateway") if is_ethernet else ("USB Host IP", "hostIp")
+        entries = [
+            ("Device Endpoint", session.ensure_resolved()),
+            ("Interface", data["interface"]),
+            ("Device IP", data.get("deviceIp", "unknown")),
+            ("Netmask", data.get("netmask", "unknown")),
+            (peer_label, data.get(peer_field, "unknown")),
+            ("Live Addresses", ", ".join(data.get("liveAddresses") or []) or "none"),
+            ("Link Status", data.get("linkStatus", "unknown")),
+        ]
+        _print_key_values("Network Configuration", entries)
+        return 0
     _print_key_values(
         "Network Configuration",
         [
@@ -258,21 +550,42 @@ def _segment_to_ips(segment: str) -> tuple[str, str]:
 
 
 def network_set(args, session: DeviceSession) -> int:
-    if args.segment:
-        master_ip, slave_ip = _segment_to_ips(args.segment)
+    interface = args.interface or "usb0"
+    is_ethernet = interface == "eth0"
+    if is_ethernet:
+        if not args.device_ip or not args.gateway:
+            raise LooperCliError("For eth0, provide both --device-ip and --gateway")
+        device_ip, peer_ip = args.device_ip, args.gateway
+    elif args.gateway:
+        raise LooperCliError("--gateway requires --interface eth0")
+    elif args.segment is not None:
+        if args.host_ip or args.slave_ip:
+            raise LooperCliError("--segment already provides the USB host IP")
+        device_ip, peer_ip = _segment_to_ips(args.segment)
     else:
-        master_ip = args.master_ip
-        slave_ip = args.slave_ip
-
-    if not master_ip or not slave_ip:
-        raise LooperCliError(
-            "Provide either --segment <n> or both --master-ip and --slave-ip"
-        )
-
+        device_ip = args.device_ip or args.master_ip
+        peer_ip = args.host_ip or args.slave_ip
+        if not device_ip or not peer_ip:
+            raise LooperCliError(
+                "For USB, provide --segment or both --device-ip and --host-ip"
+            )
+    current = _read_network_config(session, args.interface)
+    uses_interface_config = current.get("interface") is not None
+    peer_field = "gateway" if is_ethernet else "hostIp"
+    if uses_interface_config:
+        config = {
+            "interface": interface,
+            "deviceIp": device_ip,
+            "netmask": IP_SUBNET_MASK,
+            peer_field: peer_ip,
+        }
+    else:
+        config = {"masterIp": device_ip, "slaveIp": peer_ip}
     if not args.yes:
         answer = (
             input(
-                f"Apply IP configuration master={master_ip} slave={slave_ip}? [y/N]: "
+                f"Apply {interface} configuration deviceIp={device_ip} "
+                f"{peer_field}={peer_ip}? [y/N]: "
             )
             .strip()
             .lower()
@@ -281,16 +594,24 @@ def network_set(args, session: DeviceSession) -> int:
             log("Aborted by user")
             return 1
 
-    payload = _device_json_post(
-        session,
-        IP_CONFIG_ENDPOINT,
-        {"masterIp": master_ip, "slaveIp": slave_ip},
-    )
+    try:
+        payload = _device_json_post(session, IP_CONFIG_ENDPOINT, config, timeout=90.0)
+    except HTTPError:
+        raise
+    except (OSError, HTTPException, ValueError) as exc:
+        raise LooperCliError(
+            f"IP change could not be confirmed. Reconnect at {device_ip} "
+            "and verify with network show."
+        ) from exc
     if not isinstance(payload, dict) or not payload.get("success"):
         message = (
             payload.get("message") if isinstance(payload, dict) else "request failed"
         )
         raise LooperCliError(f"IP configuration update failed: {message}")
+    if uses_interface_config and payload.get("applied") is not True:
+        raise LooperCliError(
+            payload.get("message") or f"IP change could not be confirmed for {interface}"
+        )
     log(payload.get("message") or "IP configuration saved successfully")
     return 0
 
@@ -558,44 +879,49 @@ def system_info_show(args, session: DeviceSession) -> int:
 def system_sync_time(args, session: DeviceSession) -> int:
     sample_count = args.samples
     interval_ms = args.interval_ms
+    if sample_count < 1 or interval_ms < 0:
+        raise LooperCliError(
+            "--samples must be positive and --interval-ms must be nonnegative"
+        )
     measurements = []
     log(f"Collecting {sample_count} latency samples")
     for measurement_id in range(sample_count):
-        client_send_time = int(time.time() * 1000)
-        response = _device_json_post(
-            session,
-            TIME_SYNC_PING_ENDPOINT,
-            {"clientTime": client_send_time, "measurementId": measurement_id},
-            timeout=5.0,
-        )
-        client_recv_time = int(time.time() * 1000)
-        _ = response
-        rtt = client_recv_time - client_send_time
-        measurements.append(
-            {
-                "id": measurement_id,
+        client_send_time = time.time_ns() // 1_000_000
+        try:
+            _device_json_post(
+                session,
+                TIME_SYNC_PING_ENDPOINT,
+                {"clientTime": client_send_time, "measurementId": measurement_id},
+                timeout=5.0,
+            )
+        except HTTPError as exc:
+            exc.close()
+        except (OSError, HTTPException, ValueError):
+            pass
+        else:
+            client_recv_time = time.time_ns() // 1_000_000
+            measurements.append({
                 "clientSendTime": client_send_time,
                 "clientRecvTime": client_recv_time,
-                "rtt": rtt,
-            }
-        )
+                "rtt": client_recv_time - client_send_time,
+            })
         if measurement_id < sample_count - 1:
             time.sleep(interval_ms / 1000.0)
 
+    if not measurements:
+        raise LooperCliError("All time synchronization ping requests failed")
     measurements.sort(key=lambda item: item["rtt"])
-    selected_count = max(1, int((sample_count + 1) / 2))
+    selected_count = (len(measurements) + 1) // 2
     selected = measurements[:selected_count]
     rtts = [item["rtt"] for item in selected]
-    min_rtt = min(rtts)
-    median_rtt = statistics.median(rtts)
-    avg_rtt = statistics.mean(rtts)
-    frontend_current_time_ms = int(time.time() * 1000)
-    target_time_ms = int(frontend_current_time_ms + round(median_rtt / 2.0))
+    min_rtt = rtts[0]
+    median_rtt = rtts[len(rtts) // 2]
+    avg_rtt = sum(rtts) / len(rtts)
 
     if not args.yes:
         answer = (
             input(
-                f"Sync device time using median RTT {median_rtt:.1f} ms and target {target_time_ms}? [y/N]: "
+                f"Sync device time using median RTT {median_rtt} ms? [y/N]: "
             )
             .strip()
             .lower()
@@ -604,6 +930,8 @@ def system_sync_time(args, session: DeviceSession) -> int:
             log("Aborted by user")
             return 1
 
+    frontend_current_time_ms = time.time_ns() // 1_000_000
+    target_time_ms = frontend_current_time_ms + (median_rtt + 1) // 2
     payload = _device_json_post(
         session,
         SET_TIME_V2_ENDPOINT,
@@ -618,7 +946,7 @@ def system_sync_time(args, session: DeviceSession) -> int:
             "qualityMeasurements": len(selected),
             "measurementMethod": "best-rtt-selection",
         },
-        timeout=10.0,
+        timeout=5.0,
     )
     if not isinstance(payload, dict) or not payload.get("success"):
         message = (
@@ -638,79 +966,42 @@ def reboot_device(args, session: DeviceSession) -> int:
             log("Aborted by user")
             return 1
 
-    errors = []
-    for path in REBOOT_ENDPOINT_CANDIDATES:
-        for payload in ({}, {"action": "reboot"}):
-            try:
-                response = _device_json_post(session, path, payload)
-                if not isinstance(response, dict) or response.get("success", True):
-                    log(f"Reboot command accepted via {path}")
-                    if isinstance(response, dict) and response.get("message"):
-                        log(response["message"])
-                    return 0
-                errors.append(f"{path}: {response.get('message', 'request rejected')}")
-            except HTTPError as exc:
-                if exc.code == 404:
-                    continue
-                message = exc.read().decode("utf-8", "replace")
-                errors.append(f"{path}: HTTP {exc.code} {message or exc.reason}")
-            except (URLError, OSError, TimeoutError) as exc:
-                errors.append(f"{path}: {exc}")
-
-    raise LooperCliError(
-        "No supported reboot endpoint was detected on the current device firmware. "
-        + (f"Last errors: {'; '.join(errors[:3])}" if errors else "")
-    )
+    return _post_control_action(session, REBOOT_ENDPOINT, "reboot the device")
 
 
-def _try_post_candidates(
-    session: DeviceSession, candidates: list[str], payload: dict, action_name: str
-):
-    errors = []
-    for path in candidates:
-        try:
-            response = _device_json_post(session, path, payload)
-            if not isinstance(response, dict) or response.get("success", True):
-                return path, response
-            errors.append(f"{path}: {response.get('message', 'request rejected')}")
-        except HTTPError as exc:
-            if exc.code == 404:
-                continue
-            message = exc.read().decode("utf-8", "replace")
-            errors.append(f"{path}: HTTP {exc.code} {message or exc.reason}")
-        except (URLError, OSError, TimeoutError) as exc:
-            errors.append(f"{path}: {exc}")
-    raise LooperCliError(
-        f"Failed to {action_name}. "
-        + (f"Last errors: {'; '.join(errors[:3])}" if errors else "No supported endpoint detected.")
-    )
+def _post_control_action(session: DeviceSession, endpoint: str, action: str) -> int:
+    try:
+        payload = _device_json_post(session, endpoint, {})
+    except HTTPError:
+        raise
+    except (OSError, HTTPException, ValueError) as exc:
+        raise LooperCliError(
+            f"Could not confirm the request to {action}. Check the device state before trying again."
+        ) from exc
+    if not isinstance(payload, dict) or not payload.get("success"):
+        message = payload.get("message") if isinstance(payload, dict) else None
+        raise LooperCliError(f"Failed to {action}: {message or 'request rejected'}")
+    log(payload.get("message") or f"Device accepted the request to {action}")
+    return 0
 
 
 def insightfull_start(_arg, session: DeviceSession) -> int:
-    path, payload = _try_post_candidates(
-        session, INSIGHT_START_ENDPOINT_CANDIDATES, {}, "start insightfull"
-    )
-    message = payload.get("message") if isinstance(payload, dict) else None
-    log(message or f"Insightfull started successfully via {path}")
-    return 0
+    return _post_control_action(session, INSIGHT_START_ENDPOINT, "start insightfull")
 
 
 def insightfull_pause(_arg, session: DeviceSession) -> int:
-    path, payload = _try_post_candidates(
-        session, INSIGHT_PAUSE_ENDPOINT_CANDIDATES, {}, "pause insightfull"
-    )
-    message = payload.get("message") if isinstance(payload, dict) else None
-    log(message or f"Insightfull paused successfully via {path}")
-    return 0
+    for endpoint in INSIGHT_PAUSE_ENDPOINT_CANDIDATES:
+        try:
+            return _post_control_action(session, endpoint, "pause insightfull")
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+            exc.close()
+    raise LooperCliError("The device does not expose a pause endpoint")
 
 
 def insightfull_stop(_arg, session: DeviceSession) -> int:
-    path, payload = _try_post_candidates(
-        session, INSIGHT_STOP_ENDPOINT_CANDIDATES, {}, "stop insightfull"
-    )
-    message = payload.get("message") if isinstance(payload, dict) else None
-    log(message or f"Insightfull stopped successfully via {path}")
-    return 0
+    return _post_control_action(session, INSIGHT_STOP_ENDPOINT, "stop insightfull")
 
 
 def system_recovery(args, session: DeviceSession) -> int:
@@ -783,35 +1074,57 @@ def calibration_restore(args, session: DeviceSession) -> int:
     return 0
 
 
-def camera_stereo_show(args, session: DeviceSession) -> int:
-    payload = _device_json_get(session, CAMERA_FPS_ENDPOINT)
-    if not isinstance(payload, dict) or not payload.get("success", True):
+def _read_stereo_format(session: DeviceSession) -> dict:
+    payload = _device_json_get(session, STEREO_FORMAT_ENDPOINT)
+    if not isinstance(payload, dict) or not payload.get("success"):
         raise LooperCliError("Failed to read stereo camera config")
+    data = payload.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("format"), str) or not data["format"]:
+        raise LooperCliError("Invalid stereo camera format response")
+    return payload
 
-    data = payload.get("data") or {}
-    fps_value = data.get("fps") or "unknown"
 
+def camera_stereo_show(args, session: DeviceSession) -> int:
+    payload = _read_stereo_format(session)
     if args.json:
         print_json(payload)
         return 0
 
-    _print_key_values(
-        "Stereo Camera Config",
-        [
-            ("Device Endpoint", session.ensure_resolved()),
-            ("Current Option", fps_value),
-        ],
-    )
+    current = payload["data"]
+    entries = [
+        ("Device Endpoint", session.ensure_resolved()),
+        ("Current Option", current["format"]),
+    ]
+    if isinstance(current.get("hdr"), bool):
+        entries.append(("HDR", "on" if current["hdr"] else "off"))
+    _print_key_values("Stereo Camera Config", entries)
     return 0
 
 
+def _stereo_options(session: DeviceSession) -> tuple[str, list[str]]:
+    payload = _device_json_get(session, STEREO_CONFIG_ENDPOINT)
+    if not isinstance(payload, dict) or not payload.get("success"):
+        raise LooperCliError("Failed to read stereo camera options")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise LooperCliError("Invalid stereo camera options response")
+
+    options: dict[str, None] = {}
+    for source in data.get("input_sources") or []:
+        for support in source.get("support_formats") or []:
+            codec = (support.get("format") or "").lower()
+            for config in support.get("configurations") or []:
+                resolution = config.get("output_resolution")
+                fps = config.get("fps")
+                if codec and resolution and fps:
+                    options[f"{codec} {resolution} {fps}fps"] = None
+    if not options:
+        raise LooperCliError("The device returned no stereo camera formats")
+    return data.get("sensor_name", ""), list(options)
+
+
 def camera_stereo_list(_args, session: DeviceSession) -> int:
-    options = [
-        "mono8 544x640 20fps",
-        "mono8 544x640 30fps",
-        "mono8 544x640 40fps",
-        "mono8 544x640 50fps",
-    ]
+    _, options = _stereo_options(session)
     print(PRODUCT_NAME)
     print("Stereo Camera Options")
     for index, option in enumerate(options, 1):
@@ -820,31 +1133,67 @@ def camera_stereo_list(_args, session: DeviceSession) -> int:
 
 
 def camera_stereo_set(args, session: DeviceSession) -> int:
-    option = normalize_stereo_camera_option(args.option or args.fps or "")
-    if not option:
-        raise LooperCliError("Provide --option or --fps")
-    if option not in {"20", "30", "40", "50"}:
-        raise LooperCliError(
-            "Invalid stereo camera option. Supported values are 20, 30, 40, or 50"
+    requested_format = args.option if args.option is not None else args.fps
+    if requested_format is None and args.hdr is None:
+        raise LooperCliError("Provide --option, --fps or --hdr")
+    current = _read_stereo_format(session)["data"]
+    sensor, options = _stereo_options(session)
+
+    requested = requested_format if requested_format is not None else current["format"]
+    requested = " ".join(requested.lower().split())
+    fps_match = re.fullmatch(r"(\d+)\s*(?:fps)?", requested)
+    if fps_match:
+        fps = fps_match[1]
+        matches = [option for option in options if option.endswith(f" {fps}fps")]
+        if len(matches) > 1:
+            raise LooperCliError(
+                f"{fps}fps matches multiple formats. Use --option with one of: {', '.join(matches)}"
+            )
+        option = matches[0] if matches else None
+    else:
+        option = next((value for value in options if value.lower() == requested), None)
+    if option is None:
+        raise LooperCliError("Unknown stereo format. Use a format from 'camera stereo list'")
+
+    config: dict[str, object] = {"format": option}
+    if isinstance(current.get("hdr"), bool):
+        codec, resolution, rate = option.rsplit(" ", 2)
+        hdr_format = f"{codec} {resolution} 30fps"
+        hdr_supported = (
+            sensor == "sc132gs" and resolution in {"1088x1280", "544x640", "640x480"}
+            and hdr_format in options
         )
+        if args.hdr == "on":
+            if not hdr_supported or (requested_format is not None and rate != "30fps"):
+                raise LooperCliError("HDR requires a supported 30fps stereo format")
+            config["format"] = hdr_format
+            config["hdr"] = True
+        elif args.hdr == "off":
+            config["hdr"] = False
+        else:
+            config["hdr"] = current["hdr"] and hdr_supported and rate == "30fps"
+    elif args.hdr is not None:
+        raise LooperCliError("The device does not expose a stereo HDR setting")
+
     if not args.yes:
-        answer = input(f"Set stereo camera FPS to {option}? [y/N]: ").strip().lower()
+        detail = config["format"]
+        if "hdr" in config:
+            detail = f"{detail} (HDR {'on' if config['hdr'] else 'off'})"
+        answer = input(f"Set stereo camera format to {detail}? [y/N]: ").strip().lower()
         if answer not in {"y", "yes"}:
             log("Aborted by user")
             return 1
 
     payload = _device_json_post(
         session,
-        CAMERA_FPS_ENDPOINT,
-        {"fps": option},
+        STEREO_FORMAT_ENDPOINT,
+        config,
         timeout=30.0,
     )
-    if isinstance(payload, dict) and not payload.get("success", True):
-        raise LooperCliError(
-            f"Stereo camera config update failed: {payload.get('message') or 'request rejected'}"
-        )
-    message = payload.get("message") if isinstance(payload, dict) else None
-    log(message or f"Stereo camera config set to {option}")
+    if not isinstance(payload, dict) or not payload.get("success"):
+        message = payload.get("message") if isinstance(payload, dict) else None
+        raise LooperCliError(f"Stereo camera config update failed: {message or 'request rejected'}")
+    log(payload.get("message") or f"Stereo camera config set to {config['format']}")
     return 0
 
 
@@ -1260,53 +1609,39 @@ def calibration_upload(args, session: DeviceSession) -> int:
     if not os.path.exists(args.file):
         raise LooperCliError(f"Calibration file not found: {args.file}")
 
+    path = CALIBRATION_UPLOAD_ENDPOINT if args.endpoint is None else args.endpoint
+    if not path.startswith("/") or path.startswith("//"):
+        raise LooperCliError("--endpoint must be an absolute API path on the device")
     boundary, body = _build_multipart_body(args.file)
-    errors = []
-    custom_candidates = [args.endpoint] if args.endpoint else []
-    candidates = [
-        path for path in custom_candidates + CALIBRATION_UPLOAD_CANDIDATES if path
-    ]
-    file_name = os.path.basename(args.file)
-
-    for path in candidates:
-        url = _device_url(session, path)
-        try:
-            request = Request(
-                url,
-                data=body,
-                headers=build_headers(
-                    {"Content-Type": f"multipart/form-data; boundary={boundary}"}
-                ),
-                method="POST",
-            )
-            with urlopen(request, timeout=120) as response:
-                raw = response.read().decode("utf-8", "replace")
-            if raw:
-                try:
-                    payload = json.loads(raw)
-                except json.JSONDecodeError:
-                    payload = {"success": True, "message": raw}
-            else:
-                payload = {"success": True}
-            if payload.get("success", True):
-                log(f"Calibration file uploaded successfully via {path}")
-                if payload.get("message"):
-                    log(payload["message"])
-                return 0
-            errors.append(f"{path}: {payload.get('message', 'upload rejected')}")
-        except HTTPError as exc:
-            if exc.code == 404:
-                continue
-            message = exc.read().decode("utf-8", "replace")
-            errors.append(f"{path}: HTTP {exc.code} {message or exc.reason}")
-        except (URLError, OSError, TimeoutError) as exc:
-            errors.append(f"{path}: {exc}")
-
-    raise LooperCliError(
-        "No supported calibration upload endpoint was detected on the current device firmware. "
-        + (f"Tried {file_name}. " if file_name else "")
-        + (f"Last errors: {'; '.join(errors[:3])}" if errors else "")
+    request = Request(
+        _device_url(session, path),
+        data=body,
+        headers=build_headers(
+            {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        ),
+        method="POST",
     )
+    try:
+        with urlopen(request, timeout=120) as response:
+            raw = response.read().decode("utf-8", "replace")
+    except HTTPError:
+        raise
+    except (OSError, HTTPException) as exc:
+        raise LooperCliError(
+            "Could not confirm the calibration upload. Check the device before uploading again."
+        ) from exc
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        payload = raw
+    if isinstance(payload, dict):
+        message = payload.get("message")
+        if not payload.get("success", True):
+            raise LooperCliError(f"Calibration upload failed: {message or 'request rejected'}")
+    else:
+        message = raw
+    log(message or f"Calibration file uploaded successfully via {path}")
+    return 0
 
 
 def _build_system_snapshot(session: DeviceSession) -> dict:

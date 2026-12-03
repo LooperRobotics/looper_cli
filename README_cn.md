@@ -83,6 +83,7 @@ CLI 同时兼容旧版和新版 Insight 网络配置。
 - `http://looper.local`
 
 如果没有显式传入 `--device-base-url`，CLI 会自动探测这些已知地址，并优先使用第一个可访问的设备地址。
+显式指定时，CLI 使用该地址，连接失败时不会改用探测到的地址。
 
 示例：
 
@@ -118,6 +119,9 @@ python3 looper_cli.py network show
 python3 looper_cli.py network set --segment 20
 # 指定设置主从机ip
 python3 looper_cli.py network set --master-ip 169.254.20.1 --slave-ip 169.254.20.2
+# 查询和设置 Insight 9P/9G 的以太网口（需设备支持）
+python3 looper_cli.py network show --interface eth0
+python3 looper_cli.py network set --interface eth0 --device-ip 192.168.20.10 --gateway 192.168.20.1
 
 # 查看设备的dds模式
 python3 looper_cli.py dds show
@@ -148,7 +152,7 @@ python3 looper_cli.py time status
 # 开启或关闭 NTP 时间同步
 python3 looper_cli.py time enable
 python3 looper_cli.py time disable
-# 进行设备时间同步,需先使能时间同步功能
+# 用本机时间手动同步设备
 python3 looper_cli.py time sync
 
 # 启动软件
@@ -163,9 +167,9 @@ python3 looper_cli.py calibration enable
 # 关闭标定模式
 python3 looper_cli.py calibration disable
 # 上传标定文件
-python3 looper_cli.py calibration upload calibration.json
+python3 looper_cli.py calibration upload calibration.yaml
 # 上传标定文件到自定义端点（例如 /api/upload）
-python3 looper_cli.py calibration upload calibration.json --endpoint /api/upload
+python3 looper_cli.py calibration upload calibration.yaml --endpoint /api/upload
 # 从备份恢复标定文件
 python3 looper_cli.py calibration restore
 
@@ -174,7 +178,9 @@ python3 looper_cli.py camera stereo list
 # 查看当前立体相机配置
 python3 looper_cli.py camera stereo show
 # 使用列出的值之一设置立体相机配置
-python3 looper_cli.py camera stereo set --option 30 -y
+python3 looper_cli.py camera stereo set --option 'mono8 544x640 30fps' -y
+# 为支持 HDR 的双目相机开启 HDR
+python3 looper_cli.py camera stereo set --option 'mono8 544x640 30fps' --hdr on -y
 
 # 先列出可用的中央相机选项
 python3 looper_cli.py camera central-camera list
@@ -301,12 +307,12 @@ python3 looper_cli.py ros topic set --node-name insight_full --camera-namespace 
 
 `insight stop`
 
-- 优先调用 stop 后端接口，并兼容旧固件上的 pause 接口
+- 与 Web 一样调用 `POST /api/insight-stop`
 - `looper control insight-stop` 是同一个动作的别名入口
 
 `calibration upload`
 
-- 用于上传校准参数文件
+- 默认向 `/api/upload` 上传 `.yaml` 标定文件
 - 若某个固件使用自定义上传接口，可通过 `--endpoint` 显式指定
 
 `calibration restore`
@@ -317,10 +323,9 @@ python3 looper_cli.py ros topic set --node-name insight_full --camera-namespace 
 
 `camera stereo list`、`camera stereo show` 与 `camera stereo set`
 
-- 与 Web 端相机设置页面保持一致
-- 先列出可用的 stereo-camera 选项，再用其中之一进行设置
-- 通过 `camera stereo set --option <值>` 配置设备
-- 选择的值会通过设备端 camera FPS 接口下发，并在应用后重启设备
+- 列表通过 `/api/stereo-config` 读取设备支持的编码、输出分辨率和帧率，查询与设置使用 `/api/stereo-format`
+- `--option` 可选完整格式。指定 `--fps` 或只提供帧率时，必须唯一匹配一个格式
+- 支持 HDR 的 Insight 设备可使用 `--hdr on/off`。在支持 HDR 的格式之间切换时保留当前开关，选到其他格式时按 Web 行为关闭 HDR
 
 `camera central-camera list`、`camera central-camera show` 与 `camera central-camera set`
 
@@ -358,6 +363,31 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand enable -y
 - 如果设备没有可用日志归档接口，会回退到诊断快照
 - 支持 `--output` 指定保存路径
 
+## 更多 Web 设备功能
+
+用 `--device-base-url` 指定设备地址。设备后端会根据型号、固件和能力设置决定接口是否可用。
+
+| 功能 | 命令 |
+| --- | --- |
+| Insight 9P/9G 网口 | `network show --interface eth0`，显示保存的 IP、实时地址和链路状态 |
+| Insight 9P/9G 设备模式 | `device mode show`，再用 `device mode set ros` 切换到设备列出的模式 |
+| Insight 9P/9G NTP 服务器 | `time ntp-server show`、`time ntp-server set 192.168.1.10`、`time ntp-server set --automatic` |
+| 休眠和唤醒状态 | `insight status`，读取采集服务的运行状态 |
+| RealSense 兼容模式 | `compatibility show`、`compatibility enable`、`compatibility disable` |
+| 检测模型写入 | `model-setting write ./model.bin`，上传本地文件并由设备应用 |
+| EgoHalo 四目编码 | `camera quad show`、`camera quad set h265`，查询可区分已保存配置与实际输出 |
+| EgoHalo 风扇转速 | `fan show`，只读百分比与控制模式 |
+
+EgoHalo 采集数据命令沿用网页的 Looper 账号授权和设备配对。每次运行按终端提示在浏览器完成授权，账号需要 Data Upload 权限。设备要求配对码时，加 `--prompt-pair-code` 在终端输入。
+
+```bash
+python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings list
+python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings download RECORDING_ID FILE_NAME --output ./FILE_NAME
+python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings upload RECORDING_ID
+```
+
+用列表中的实际录制 ID 和文件名替换示例。下载会校验文件分片，目标文件已存在时会报错。上传会将指定录制发往 Web 使用的云端，并按云端计划跳过已上传的分片。
+
 ## 已覆盖的设备 API
 
 当前 CLI 已覆盖这些确认可用的设备本地接口：
@@ -366,10 +396,13 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand enable -y
 - `/api/reboot`
 - `/api/insight-start`
 - `/api/insight-stop`
+- `/api/insight-status`
 - `/api/insight-pause`
 - `/api/system/recovery`
 - `/api/mode`
 - `/api/ip-config`
+- `/api/device-mode`
+- `/api/compatibility-mode`
 - `/api/dds-type`
 - `/api/system-time`
 - `/api/cpu-monitor`
@@ -384,9 +417,14 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand enable -y
 - `/api/upload` (支持备份现有文件的多部分表单文件上传)
 - `/api/restore` (恢复备份文件)
 - `/api/sensor-pose-cov` (GET/POST publish_pose_cov 配置)
-- `/api/camera-fps` (GET/POST 立体相机配置)
+- `/api/stereo-config` (GET 设备支持的双目格式)
+- `/api/stereo-format` (GET/POST 双目格式和 Insight HDR)
 - `/api/camera-format` (GET/POST 中央相机配置)
 - `/api/camera-format-options` (GET 可用中央相机选项)
+- `/api/write-model` (POST 检测模型文件)
+- `/api/quad-video-format` (GET/POST EgoHalo 四目编码)
+- `/api/fan-speed` (GET EgoHalo 风扇)
+- `/api/export/v1/` (EgoHalo 录制导出协议)
 - `/api/deep-flow` (GET/POST 深度流开关配置)
 - `/api/hand` (GET/POST `enable_hand` 手部关键点检测开关)
 

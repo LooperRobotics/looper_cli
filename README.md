@@ -81,6 +81,7 @@ Current addresses commonly seen on Insight `v1.2.2` and later:
 - `http://looper.local`
 
 If `--device-base-url` is not provided explicitly, the CLI automatically probes these known addresses and uses the first reachable device address.
+When a URL is provided, the CLI uses that address and reports any connection failure.
 
 Examples:
 
@@ -116,6 +117,9 @@ python3 looper_cli.py network show
 python3 looper_cli.py network set --segment 20
 # Explicitly set master and slave IP addresses
 python3 looper_cli.py network set --master-ip 169.254.20.1 --slave-ip 169.254.20.2
+# View and configure Ethernet on supported Insight 9P/9G devices
+python3 looper_cli.py network show --interface eth0
+python3 looper_cli.py network set --interface eth0 --device-ip 192.168.20.10 --gateway 192.168.20.1
 
 # View the device DDS mode
 python3 looper_cli.py dds show
@@ -145,7 +149,7 @@ python3 looper_cli.py time status
 # Enable or disable NTP time synchronization
 python3 looper_cli.py time enable
 python3 looper_cli.py time disable
-# Synchronize device time, Time synchronization must be enabled first
+# Set the device clock from the local host
 python3 looper_cli.py time sync
 
 # Start software
@@ -160,9 +164,9 @@ python3 looper_cli.py calibration enable
 # Disable calibration mode
 python3 looper_cli.py calibration disable
 # Upload calibration file
-python3 looper_cli.py calibration upload calibration.json
+python3 looper_cli.py calibration upload calibration.yaml
 # Upload calibration file to custom endpoint (e.g., /api/upload)
-python3 looper_cli.py calibration upload calibration.json --endpoint /api/upload
+python3 looper_cli.py calibration upload calibration.yaml --endpoint /api/upload
 # Restore calibration files from backups
 python3 looper_cli.py calibration restore
 
@@ -171,7 +175,9 @@ python3 looper_cli.py camera stereo list
 # Show the current stereo camera config
 python3 looper_cli.py camera stereo show
 # Set the stereo camera option using one of the listed values
-python3 looper_cli.py camera stereo set --option 30 -y
+python3 looper_cli.py camera stereo set --option 'mono8 544x640 30fps' -y
+# Enable HDR on a supported stereo camera
+python3 looper_cli.py camera stereo set --option 'mono8 544x640 30fps' --hdr on -y
 
 # List available central camera options first
 python3 looper_cli.py camera central-camera list
@@ -296,14 +302,13 @@ When OTA-related commands are executed, the CLI currently works as follows:
 
 `insight stop`
 
-- Calls the stop backend first and falls back to pause endpoints for older firmware
+- Sends `POST /api/insight-stop` like the Web control
 - `looper control insight-stop` is an alias entry for the same action
 
 `calibration upload`
 
-- Used to upload calibration parameter files
+- Uploads a `.yaml` calibration file to `/api/upload` by default
 - If a firmware uses a custom upload API, specify it explicitly with `--endpoint`
-- Common endpoints include `/api/calibration/upload`, `/api/calibration/params`, and `/api/upload`
 
 `calibration restore`
 
@@ -313,10 +318,9 @@ When OTA-related commands are executed, the CLI currently works as follows:
 
 `camera stereo list`, `camera stereo show`, and `camera stereo set`
 
-- Follow the same workflow as the Web camera settings page
-- First list the available stereo-camera options, then set one of those values
-- Use `camera stereo set --option <value>` to configure the device
-- The selected value is applied through the device camera FPS endpoint and reboots the device to apply the change
+- Read supported codecs, output resolutions, and frame rates from `/api/stereo-config`, and read or update the selection through `/api/stereo-format`
+- Pass a full format with `--option`. A frame rate with `--fps` or `--option` must match one available format
+- Use `--hdr on/off` on supported Insight devices. Switching between HDR-compatible formats preserves the current setting. Selecting another format turns HDR off, as in the Web UI
 
 `camera central-camera list`, `camera central-camera show`, and `camera central-camera set`
 
@@ -354,6 +358,31 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 hand enable -y
 - Falls back to a diagnostic snapshot if the device has no available log archive API
 - Supports `--output` to specify the save path
 
+## Additional Web Device Commands
+
+Use `--device-base-url` to select the device. Availability depends on the device's product, firmware, and declared capabilities.
+
+| Feature | Commands |
+| --- | --- |
+| Insight 9P/9G network interfaces | `network show --interface eth0` shows saved settings, live addresses, and link state |
+| Insight 9P/9G device mode | `device mode show`, then `device mode set ros` to select a mode reported by the device |
+| Insight 9P/9G NTP server | `time ntp-server show`, `time ntp-server set 192.168.1.10`, or `time ntp-server set --automatic` |
+| Sleep/wakeup status | `insight status` reports whether the capture service is running |
+| RealSense compatibility | `compatibility show`, `compatibility enable`, and `compatibility disable` |
+| Detection model file | `model-setting write ./model.bin` uploads a local model file |
+| EgoHalo quad encoding | `camera quad show` and `camera quad set h265` distinguish the configured format from active output |
+| EgoHalo fan speed | `fan show` reads the speed percentage and control mode |
+
+EgoHalo recordings use the same Looper account authorization and device pairing as Web Data Upload. Follow the browser authorization prompt for each command, using an account with Data Upload permission. Add `--prompt-pair-code` if the device requires a pairing code.
+
+```bash
+python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings list
+python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings download RECORDING_ID FILE_NAME --output ./FILE_NAME
+python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings upload RECORDING_ID
+```
+
+Use the recording ID and file name from the list. Downloads verify each part and reject an existing output file. Uploads send the selected recording to the cloud configured for Web Data Upload and follow its plan to skip parts already uploaded.
+
 ## API Coverage
 
 The current CLI covers these confirmed device-local APIs:
@@ -362,10 +391,13 @@ The current CLI covers these confirmed device-local APIs:
 - `/api/reboot`
 - `/api/insight-start`
 - `/api/insight-stop`
+- `/api/insight-status`
 - `/api/insight-pause`
 - `/api/system/recovery`
 - `/api/mode`
 - `/api/ip-config`
+- `/api/device-mode`
+- `/api/compatibility-mode`
 - `/api/dds-type`
 - `/api/system-time`
 - `/api/cpu-monitor`
@@ -379,9 +411,14 @@ The current CLI covers these confirmed device-local APIs:
 - `/api/ota/ws`
 - `/api/upload` (multipart form file upload with backup support)
 - `/api/restore` (restore backup files)
-- `/api/camera-fps` (GET/POST stereo camera configuration)
+- `/api/stereo-config` (GET supported stereo camera formats)
+- `/api/stereo-format` (GET/POST stereo format and Insight HDR)
 - `/api/camera-format` (GET/POST central camera configuration)
 - `/api/camera-format-options` (GET available central camera options)
+- `/api/write-model` (POST a detection model file)
+- `/api/quad-video-format` (GET/POST EgoHalo quad encoding)
+- `/api/fan-speed` (GET EgoHalo fan speed)
+- `/api/export/v1/` (EgoHalo recording export protocol)
 - `/api/deep-flow` (GET/POST deep flow switch configuration)
 - `/api/hand` (GET/POST `enable_hand` hand landmark detection switch)
 
