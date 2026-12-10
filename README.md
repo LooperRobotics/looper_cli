@@ -352,11 +352,12 @@ On EgoHalo and Insight 7 Duo, use the `quad` target for a shared exposure time a
 
 ```bash
 python3 looper_cli.py camera exposure set quad --manual-ms 3 --analog-gain 1
+python3 looper_cli.py camera exposure set quad --ae-max-ms 5
 python3 looper_cli.py camera exposure set quad --auto
 python3 looper_cli.py camera exposure reset quad
 ```
 
-`--analog-gain` takes a multiplier and can be saved by itself. It applies in manual mode. The device checks the ISP range at startup and blocks changes while recording. `reset quad` restores both factory settings.
+`--analog-gain` takes a multiplier and can be saved by itself. It applies in manual mode. On EgoHalo firmware with `quad_ae_max_exposure_ms`, `--ae-max-ms` switches to auto exposure and sets the shared ceiling. A value of `0` selects factory AE tuning. The device checks the ISP range at startup and blocks changes while recording. `reset quad` restores the supported factory exposure settings.
 
 `deep-flow show`, `deep-flow enable`, `deep-flow disable`, and `deep-flow set`
 

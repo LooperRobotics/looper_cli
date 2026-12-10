@@ -416,12 +416,17 @@ python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure deb
 # 给直连相机设置 3 毫秒手动曝光和 1.0x 模拟增益
 python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set quad --manual-ms 3 --analog-gain 1
 
-# 切回自动曝光，保留已保存的手动模拟增益
+# EgoHalo 启用自动曝光，并把四路的曝光上限设为 5 毫秒
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set quad --ae-max-ms 5
+
+# 切回自动曝光，沿用已保存的 AE 上限和模拟增益设置
 python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set quad --auto
 
-# 恢复该目标的出厂曝光和模拟增益
+# 恢复该目标支持的出厂曝光设置
 python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure reset quad
 ```
+
+EgoHalo 固件支持 `quad_ae_max_exposure_ms` 时，`show` 会显示 AE 的保存上限和出厂值。使用 `--ae-max-ms 0` 可启用出厂 AE 调参。`show` 用来核对保存值，实际曝光通过设备日志或 ROS 话题检查。
 
 `--analog-gain` 可以单独更新保存值，手动曝光时生效。设备 ISP 校验当前相机支持的实际范围。配置变更会重启相机，录制中会拒绝修改。若新配置启动失败，设备会尝试恢复旧配置并再次启动。ROS 曝光调试仍通过 `camera exposure debug enable` 或 `disable` 操作，话题路径以设备的 `ros2 topic list` 输出为准。
 

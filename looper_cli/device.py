@@ -285,16 +285,26 @@ def camera_exposure_show(args, session: DeviceSession) -> int:
 
 def _describe_exposure(setting: dict) -> str:
     manual_ms, ae_max_ms = setting["manual_ms"], setting["ae_max_ms"]
-    limit = f"{ae_max_ms:g} ms limit" if ae_max_ms else "factory tuning"
+    limit = _describe_ae_limit(ae_max_ms)
     if manual_ms:
         return f"manual {manual_ms:g} ms (AE would use {limit})"
     return f"auto, {limit}"
 
 
+def _describe_ae_limit(ae_max_ms: float) -> str:
+    return f"{ae_max_ms:g} ms limit" if ae_max_ms else "factory tuning"
+
+
 def _describe_quad_exposure(setting: dict) -> str:
     manual_ms, gain = setting["manual_ms"], setting["analog_gain"]
+    ae_max_ms = setting.get("ae_max_ms")
     if manual_ms:
-        return f"manual {manual_ms:g} ms, analog gain {gain:g}x"
+        description = f"manual {manual_ms:g} ms, analog gain {gain:g}x"
+        if ae_max_ms is not None:
+            description += f" (AE would use {_describe_ae_limit(ae_max_ms)})"
+        return description
+    if ae_max_ms is not None:
+        return f"auto, {_describe_ae_limit(ae_max_ms)}, saved manual analog gain {gain:g}x"
     return f"auto, saved manual analog gain {gain:g}x"
 
 
@@ -317,8 +327,6 @@ def camera_exposure_set(args, session: DeviceSession) -> int:
             payload["manual_ms"] = args.manual_ms
             actions.append(f"Set {args.target} manual exposure to {args.manual_ms:g} ms")
         elif args.ae_max_ms is not None:
-            if args.target == "quad":
-                raise LooperCliError("The quad camera settings do not expose an AE limit")
             if not math.isfinite(args.ae_max_ms) or args.ae_max_ms < 0:
                 raise LooperCliError("Provide a non-negative AE limit in milliseconds")
             payload["ae_max_ms"] = args.ae_max_ms
