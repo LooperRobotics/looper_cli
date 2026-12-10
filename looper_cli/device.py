@@ -258,8 +258,10 @@ def camera_exposure_show(args, session: DeviceSession) -> int:
     if not isinstance(targets, dict):
         raise LooperCliError("Invalid camera exposure response")
     entries = [("Mode", data.get("mode", "unknown"))]
-    for target, label in (("stereo", "Stereo"), ("central-camera", "Central camera"), ("debug", "ROS debug")):
-        state = targets.get(target, {})
+    for target, label in (("stereo", "Stereo"), ("central-camera", "Central camera"), ("quad", "Quad"), ("debug", "ROS debug")):
+        if target not in targets:
+            continue
+        state = targets[target]
         if not state.get("supported"):
             entries.append((label, state.get("reason") or "Unavailable"))
             continue
@@ -267,6 +269,9 @@ def camera_exposure_show(args, session: DeviceSession) -> int:
         if target == "debug":
             saved = "enabled" if configured["enabled"] else "disabled"
             default = "enabled" if factory["enabled"] else "disabled"
+        elif target == "quad":
+            saved = _describe_quad_exposure(configured)
+            default = _describe_quad_exposure(factory)
         else:
             saved = _describe_exposure(configured)
             default = _describe_exposure(factory)
@@ -286,6 +291,13 @@ def _describe_exposure(setting: dict) -> str:
     return f"auto, {limit}"
 
 
+def _describe_quad_exposure(setting: dict) -> str:
+    manual_ms, gain = setting["manual_ms"], setting["analog_gain"]
+    if manual_ms:
+        return f"manual {manual_ms:g} ms, analog gain {gain:g}x"
+    return f"auto, saved manual analog gain {gain:g}x"
+
+
 def camera_exposure_set(args, session: DeviceSession) -> int:
     if args.exposure_command == "debug":
         payload = {"target": "debug", "enabled": args.action == "enable"}
@@ -293,25 +305,39 @@ def camera_exposure_set(args, session: DeviceSession) -> int:
     elif args.exposure_command == "reset":
         payload = {"target": args.target, "reset": True}
         change = f"Restore factory exposure for {args.target}"
-    elif args.auto:
-        payload = {"target": args.target, "manual_ms": 0}
-        change = f"Switch {args.target} to auto exposure"
     else:
-        manual = args.ae_max_ms is None
-        field, value = ("manual_ms", args.manual_ms) if manual else ("ae_max_ms", args.ae_max_ms)
-        if not math.isfinite(value) or value < 0 or (manual and value == 0):
-            hint = " Use --auto to switch to AE." if manual else ""
-            raise LooperCliError("Provide a valid exposure time in milliseconds." + hint)
-        payload = {"target": args.target, field: value}
-        if manual:
-            change = f"Set {args.target} manual exposure to {value:g} ms"
-        else:
-            limit = f"a {value:g} ms limit" if value else "factory tuning"
-            change = f"Switch {args.target} to AE with {limit}"
+        payload = {"target": args.target}
+        actions = []
+        if args.auto:
+            payload["manual_ms"] = 0
+            actions.append(f"Switch {args.target} to auto exposure")
+        elif args.manual_ms is not None:
+            if not math.isfinite(args.manual_ms) or args.manual_ms <= 0:
+                raise LooperCliError("Provide a positive manual exposure time in milliseconds. Use --auto to switch to AE.")
+            payload["manual_ms"] = args.manual_ms
+            actions.append(f"Set {args.target} manual exposure to {args.manual_ms:g} ms")
+        elif args.ae_max_ms is not None:
+            if args.target == "quad":
+                raise LooperCliError("The quad camera settings do not expose an AE limit")
+            if not math.isfinite(args.ae_max_ms) or args.ae_max_ms < 0:
+                raise LooperCliError("Provide a non-negative AE limit in milliseconds")
+            payload["ae_max_ms"] = args.ae_max_ms
+            limit = f"a {args.ae_max_ms:g} ms limit" if args.ae_max_ms else "factory tuning"
+            actions.append(f"Switch {args.target} to AE with {limit}")
+        if args.analog_gain is not None:
+            if args.target != "quad":
+                raise LooperCliError("--analog-gain is only available for quad")
+            if not math.isfinite(args.analog_gain) or args.analog_gain < 1:
+                raise LooperCliError("Analog gain must be at least 1x")
+            payload["analog_gain"] = args.analog_gain
+            actions.append(f"Save quad analog gain {args.analog_gain:g}x")
+        if not actions:
+            raise LooperCliError("Provide --manual-ms, --auto, --ae-max-ms or --analog-gain")
+        change = " and ".join(actions)
     if not _confirm_change(args, f"{change}? The camera service will restart if the setting changes."):
         return 1
     try:
-        response = _device_json_post(session, CAMERA_EXPOSURE_ENDPOINT, payload, timeout=90.0)
+        response = _device_json_post(session, CAMERA_EXPOSURE_ENDPOINT, payload, timeout=120.0)
     except HTTPError as exc:
         if exc.code != 404:
             raise

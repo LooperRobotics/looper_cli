@@ -348,6 +348,16 @@ python3 looper_cli.py camera exposure debug disable -y
 - Changes restart the camera service. The ISP validates manual exposure during startup, so an out-of-range value can briefly interrupt capture. If startup cannot be confirmed, the device restores the previous configuration and restarts again.
 - `debug` controls the `camera_param` topic in ROS mode.
 
+On EgoHalo and Insight 7 Duo, use the `quad` target for a shared exposure time and manual analog gain across the direct-capture cameras.
+
+```bash
+python3 looper_cli.py camera exposure set quad --manual-ms 3 --analog-gain 1
+python3 looper_cli.py camera exposure set quad --auto
+python3 looper_cli.py camera exposure reset quad
+```
+
+`--analog-gain` takes a multiplier and can be saved by itself. It applies in manual mode. The device checks the ISP range at startup and blocks changes while recording. `reset quad` restores both factory settings.
+
 `deep-flow show`, `deep-flow enable`, `deep-flow disable`, and `deep-flow set`
 
 - Mirror the deep flow switch on the Web Looper Control page

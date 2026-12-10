@@ -408,6 +408,23 @@ python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure res
 python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure debug disable
 ```
 
+#### EgoHalo 和 Insight 7 Duo 曝光
+
+沿用上面的设备地址和 `camera exposure show`。这两款设备使用 `quad` 目标，为直连相机共用一组曝光时间和模拟增益。曝光时间单位为毫秒，模拟增益为倍率，出厂配置为自动曝光和 `1.0x` 模拟增益。
+
+```bash
+# 给直连相机设置 3 毫秒手动曝光和 1.0x 模拟增益
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set quad --manual-ms 3 --analog-gain 1
+
+# 切回自动曝光，保留已保存的手动模拟增益
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set quad --auto
+
+# 恢复该目标的出厂曝光和模拟增益
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure reset quad
+```
+
+`--analog-gain` 可以单独更新保存值，手动曝光时生效。设备 ISP 校验当前相机支持的实际范围。配置变更会重启相机，录制中会拒绝修改。若新配置启动失败，设备会尝试恢复旧配置并再次启动。ROS 曝光调试仍通过 `camera exposure debug enable` 或 `disable` 操作，话题路径以设备的 `ros2 topic list` 输出为准。
+
 `deep-flow show`、`deep-flow enable`、`deep-flow disable` 与 `deep-flow set`
 
 - 对应 Web 端 Looper 控制页面上的深度流开关
