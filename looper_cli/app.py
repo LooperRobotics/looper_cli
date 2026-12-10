@@ -13,6 +13,8 @@ from looper_cli.device import (
     camera_central_list,
     camera_central_set,
     camera_central_show,
+    camera_exposure_set,
+    camera_exposure_show,
     camera_fps,
     camera_stereo_list,
     camera_stereo_set,
@@ -1227,6 +1229,23 @@ def build_parser() -> argparse.ArgumentParser:
         "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
     )
     central_set_parser.set_defaults(func=command_camera_central_set)
+
+    exposure_parser = camera_subparsers.add_parser("exposure", help="Camera exposure and ROS debug settings")
+    exposure_commands = exposure_parser.add_subparsers(dest="exposure_command", required=True)
+    _add_device_show(exposure_commands, "show", "Show saved and factory exposure settings", camera_exposure_show)
+    exposure_set = exposure_commands.add_parser("set", help="Set manual exposure or an AE limit")
+    exposure_set.add_argument("target", choices=("stereo", "central-camera"))
+    exposure_mode = exposure_set.add_mutually_exclusive_group(required=True)
+    exposure_mode.add_argument("--manual-ms", type=float, help="Set manual exposure time in milliseconds")
+    exposure_mode.add_argument("--auto", action="store_true", help="Switch to AE with the saved limit")
+    exposure_mode.add_argument("--ae-max-ms", type=float, help="Switch to AE with this limit (0 uses factory tuning)")
+    exposure_reset = exposure_commands.add_parser("reset", help="Restore the camera's factory exposure settings")
+    exposure_reset.add_argument("target", choices=("stereo", "central-camera"))
+    exposure_debug = exposure_commands.add_parser("debug", help="Enable or disable the ROS camera_param topic")
+    exposure_debug.add_argument("action", choices=("enable", "disable"))
+    for command in (exposure_set, exposure_reset, exposure_debug):
+        command.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")
+        command.set_defaults(func=_device_command(camera_exposure_set))
 
     quad_parser = camera_subparsers.add_parser("quad", help="EgoHalo quad video encoding")
     quad_subparsers = quad_parser.add_subparsers(dest="quad_command", required=True)

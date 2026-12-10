@@ -20,6 +20,7 @@
 - 查看/切换校准模式、上传校准参数和校准备份恢复
 - 立体相机配置的查询和更新
 - 中央相机配置的查询和更新
+- 手动曝光、AE 曝光上限和 ROS 曝光调试话题的查询和设置
 - 深度流（深度估计）开关的查询和切换
 - Ego 手部关键点检测开关（`enable_hand`）的查询和切换
 - 检查和更新与 Web 模型设置页对齐的检测模型配置
@@ -334,6 +335,79 @@ python3 looper_cli.py ros topic set --node-name insight_full --camera-namespace 
 - 通过 `camera central-camera set --option '<值>'` 配置设备
 - 选择的值会通过设备端 camera format 接口下发，并在应用后重启设备
 
+#### 相机曝光
+
+**1. 在电脑上连接设备并查看设置**
+
+在能打开设备 Web 管理页的电脑上打开终端，进入包含 `looper_cli.py` 的目录。使用下载包时，进入解压出的 `looper_cli` 目录。使用 Web 仓库源码时，进入仓库下的 `looper_cli` 子模块目录。把下面的路径和地址换成你的 CLI 目录和设备 Web 地址。还没有 CLI 时，参见[通过设备接口下载 CLI](#通过设备接口下载-cli)。
+
+```bash
+cd /path/to/looper_cli
+LOOPER_DEVICE_URL=http://169.254.10.1
+
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure show
+```
+
+`show` 会显示设备模式、支持的目标、保存值、出厂值和 ROS 曝光调试状态。识别到下表档位时，还会显示当前允许设置的最大值。需要 JSON 时，在命令末尾加 `--json`。省略 `--device-base-url` 时，CLI 会自动探测设备。连接了多台设备时，用 `--device-base-url` 选定要操作的设备。
+
+**2. 选择相机并设置曝光**
+
+`stereo` 是双目相机，左右目共用一组曝光设置。`central-camera` 是中央 RGB 相机。根据 `show` 的结果，选择支持的目标和所需的命令。
+
+| 相机采集档位 | 手动曝光和 AE 上限的最大值 |
+| --- | --- |
+| 双目 SC132GS（线性，2 lane） | 15.80 ms |
+| 中央 RGB IMX415（1080p，30 fps） | 33.21 ms |
+
+超过表中对应档位最大值的请求会在写入前被拒绝，因此不会触发相机服务重启。
+
+```bash
+# 手动曝光固定为 3 毫秒
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set stereo --manual-ms 3
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set central-camera --manual-ms 3
+
+# 启用自动曝光，并将上限设为 3 毫秒
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set stereo --ae-max-ms 3
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set central-camera --ae-max-ms 3
+
+# 切回自动曝光，沿用已保存的上限
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure set stereo --auto
+```
+
+`--ae-max-ms 0` 会启用自动曝光并使用出厂 AE 调参。写入命令默认需要确认，在命令末尾加 `-y` 可跳过确认。设置有变化时，相机服务会重启，采集可能短暂中断。手动曝光值超出 ISP 支持范围时，相机可能启动失败，设备会尝试恢复旧配置并再次启动。
+
+设置后再次运行 `show`，确认对应相机的保存值。设备处于 ROS 模式时，还可以按下一步检查实际曝光。
+
+**3. 在 ROS 模式下验证实际曝光**
+
+先在电脑上开启曝光调试话题。
+
+```bash
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure debug enable
+```
+
+然后在设备终端加载 ROS 2 工作空间，查找话题并读取一条中央 RGB 的曝光数据。将示例中的话题名换成 `topic list` 查到的完整路径。
+
+```bash
+source /userdata/install/setup.bash
+ros2 topic list | grep '/camera_param$'
+ros2 topic echo /camera/camera/camera_param --filter 'm.camera_index == 2' --once
+```
+
+`camera_index` 为 `0`、`1`、`2` 时分别对应左目、右目和中央 RGB。`manual_attr.exp_time` 的单位是秒，`0.003` 秒等于 3 毫秒。手动曝光的读数可能因传感器的曝光步长而略有差异。自动曝光的读数会随光线变化。检查上限时，可查看设备的相机启动日志，确认已加载 `stereo_ae_max_exposure_ms` 或 `rgb_ae_max_exposure_ms` 对应的调参。
+
+也可以在电脑上订阅。电脑的 ROS 2 环境需要加载包含设备同版本 `vision_msgs/msg/CameraExposure` 消息定义的工作空间。如果能列出话题，但 `echo` 报 `message type ... is invalid`，先检查该消息类型是否已加载，或直接在设备终端读取。
+
+**4. 恢复出厂曝光或关闭调试**
+
+`reset` 同时恢复所选相机的手动曝光值和 AE 上限。调试话题可单独关闭。
+
+```bash
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure reset stereo
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure reset central-camera
+python3 looper_cli.py --device-base-url "$LOOPER_DEVICE_URL" camera exposure debug disable
+```
+
 `deep-flow show`、`deep-flow enable`、`deep-flow disable` 与 `deep-flow set`
 
 - 对应 Web 端 Looper 控制页面上的深度流开关
@@ -421,6 +495,7 @@ python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings upload RECORDIN
 - `/api/stereo-format` (GET/POST 双目格式和 Insight HDR)
 - `/api/camera-format` (GET/POST 中央相机配置)
 - `/api/camera-format-options` (GET 可用中央相机选项)
+- `/api/camera-exposure` (GET/POST 手动曝光、AE 上限和 ROS 曝光调试设置)
 - `/api/write-model` (POST 检测模型文件)
 - `/api/quad-video-format` (GET/POST EgoHalo 四目编码)
 - `/api/fan-speed` (GET EgoHalo 风扇)

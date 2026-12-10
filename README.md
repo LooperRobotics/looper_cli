@@ -20,6 +20,7 @@ Current capability coverage:
 - Calibration mode status, switching, calibration parameter upload, and calibration backup restore
 - Stereo camera configuration inspection and update
 - Central camera configuration inspection and update
+- Manual exposure, AE exposure limits, and ROS exposure debugging
 - Sensor pose covariance publish inspection and update
 - Deep flow (depth estimation) switch inspection and toggling
 - Ego hand landmark detection (`enable_hand`) switch inspection and toggling
@@ -329,6 +330,24 @@ When OTA-related commands are executed, the CLI currently works as follows:
 - Use `camera central-camera set --option '<value>'` to configure the device
 - The selected value is applied through the device camera format endpoint and reboots the device to apply the change
 
+#### Camera exposure
+
+```bash
+python3 looper_cli.py camera exposure show --json
+python3 looper_cli.py camera exposure set stereo --manual-ms 3 -y
+python3 looper_cli.py camera exposure set central-camera --ae-max-ms 3 -y
+python3 looper_cli.py camera exposure set stereo --auto -y
+python3 looper_cli.py camera exposure reset stereo -y
+python3 looper_cli.py camera exposure debug enable -y
+python3 looper_cli.py camera exposure debug disable -y
+```
+
+- Both stereo cameras share one exposure setting. Use `show` to check supported targets and compare saved and factory values.
+- For linear 2-lane SC132GS stereo, the device accepts up to 15.80 ms. For central IMX415 capture at 1080p 30 fps, the limit is 33.21 ms. These limits apply to both manual exposure and the AE ceiling. `show` reports the limit for either matching mode.
+- `--auto` uses the saved AE limit. `--ae-max-ms` enables AE and sets the limit. A limit of `0` uses factory tuning. `reset` restores both exposure settings for the selected camera.
+- Changes restart the camera service. The ISP validates manual exposure during startup, so an out-of-range value can briefly interrupt capture. If startup cannot be confirmed, the device restores the previous configuration and restarts again.
+- `debug` controls the `camera_param` topic in ROS mode.
+
 `deep-flow show`, `deep-flow enable`, `deep-flow disable`, and `deep-flow set`
 
 - Mirror the deep flow switch on the Web Looper Control page
@@ -415,6 +434,7 @@ The current CLI covers these confirmed device-local APIs:
 - `/api/stereo-format` (GET/POST stereo format and Insight HDR)
 - `/api/camera-format` (GET/POST central camera configuration)
 - `/api/camera-format-options` (GET available central camera options)
+- `/api/camera-exposure` (GET/POST manual exposure, AE limits and ROS exposure debug settings)
 - `/api/write-model` (POST a detection model file)
 - `/api/quad-video-format` (GET/POST EgoHalo quad encoding)
 - `/api/fan-speed` (GET EgoHalo fan speed)

@@ -3,6 +3,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from http.client import HTTPException
+import math
 import os
 import re
 import time
@@ -30,6 +31,7 @@ STEREO_CONFIG_ENDPOINT = "/api/stereo-config"
 STEREO_FORMAT_ENDPOINT = "/api/stereo-format"
 CAMERA_FORMAT_ENDPOINT = "/api/camera-format"
 CAMERA_FORMAT_OPTIONS_ENDPOINT = "/api/camera-format-options"
+CAMERA_EXPOSURE_ENDPOINT = "/api/camera-exposure"
 DEEP_FLOW_ENDPOINT = "/api/deep-flow"
 HAND_ENDPOINT = "/api/hand"
 MODEL_SETTING_ENDPOINT = "/api/model-setting"
@@ -238,6 +240,88 @@ def _confirm_change(args, message: str) -> bool:
         return True
     log("Aborted by user")
     return False
+
+
+def camera_exposure_show(args, session: DeviceSession) -> int:
+    try:
+        payload = _device_json_get(session, CAMERA_EXPOSURE_ENDPOINT)
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
+        exc.close()
+        raise LooperCliError("The device Web service does not offer the camera exposure API") from exc
+    data = _settings_data(payload, "Cannot read camera exposure")
+    if args.json:
+        print_json(payload)
+        return 0
+    targets = data.get("targets")
+    if not isinstance(targets, dict):
+        raise LooperCliError("Invalid camera exposure response")
+    entries = [("Mode", data.get("mode", "unknown"))]
+    for target, label in (("stereo", "Stereo"), ("central-camera", "Central camera"), ("debug", "ROS debug")):
+        state = targets.get(target, {})
+        if not state.get("supported"):
+            entries.append((label, state.get("reason") or "Unavailable"))
+            continue
+        configured, factory = state["configured"], state["factory"]
+        if target == "debug":
+            saved = "enabled" if configured["enabled"] else "disabled"
+            default = "enabled" if factory["enabled"] else "disabled"
+        else:
+            saved = _describe_exposure(configured)
+            default = _describe_exposure(factory)
+        entries.append((label, f"{saved} (factory: {default})"))
+        maximum = state.get("max_exposure_ms")
+        if type(maximum) in (int, float):
+            entries.append((f"{label} maximum", f"{maximum:.2f} ms"))
+    _print_key_values("Saved Camera Exposure Settings", entries)
+    return 0
+
+
+def _describe_exposure(setting: dict) -> str:
+    manual_ms, ae_max_ms = setting["manual_ms"], setting["ae_max_ms"]
+    limit = f"{ae_max_ms:g} ms limit" if ae_max_ms else "factory tuning"
+    if manual_ms:
+        return f"manual {manual_ms:g} ms (AE would use {limit})"
+    return f"auto, {limit}"
+
+
+def camera_exposure_set(args, session: DeviceSession) -> int:
+    if args.exposure_command == "debug":
+        payload = {"target": "debug", "enabled": args.action == "enable"}
+        change = f"{args.action.capitalize()} the ROS camera_param topic"
+    elif args.exposure_command == "reset":
+        payload = {"target": args.target, "reset": True}
+        change = f"Restore factory exposure for {args.target}"
+    elif args.auto:
+        payload = {"target": args.target, "manual_ms": 0}
+        change = f"Switch {args.target} to auto exposure"
+    else:
+        manual = args.ae_max_ms is None
+        field, value = ("manual_ms", args.manual_ms) if manual else ("ae_max_ms", args.ae_max_ms)
+        if not math.isfinite(value) or value < 0 or (manual and value == 0):
+            hint = " Use --auto to switch to AE." if manual else ""
+            raise LooperCliError("Provide a valid exposure time in milliseconds." + hint)
+        payload = {"target": args.target, field: value}
+        if manual:
+            change = f"Set {args.target} manual exposure to {value:g} ms"
+        else:
+            limit = f"a {value:g} ms limit" if value else "factory tuning"
+            change = f"Switch {args.target} to AE with {limit}"
+    if not _confirm_change(args, f"{change}? The camera service will restart if the setting changes."):
+        return 1
+    try:
+        response = _device_json_post(session, CAMERA_EXPOSURE_ENDPOINT, payload, timeout=90.0)
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
+        exc.close()
+        raise LooperCliError("The device Web service does not offer the camera exposure API") from exc
+    except (OSError, HTTPException, ValueError) as exc:
+        raise LooperCliError("Exposure change unconfirmed. Check with 'camera exposure show'.") from exc
+    _settings_data(response, "Cannot set camera exposure")
+    log(response.get("message") or "Exposure configuration saved")
+    return 0
 
 
 def _device_mode_data(payload, operation: str) -> dict:
