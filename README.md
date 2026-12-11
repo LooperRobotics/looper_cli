@@ -332,29 +332,31 @@ When OTA-related commands are executed, the CLI currently works as follows:
 
 #### Camera exposure
 
+Run these commands from the folder containing `looper_cli.py`. The examples use the default USB address `http://169.254.10.1`. If your device uses a different address, use the address of its Web management page.
+
 ```bash
-python3 looper_cli.py camera exposure show --json
-python3 looper_cli.py camera exposure set stereo --manual-ms 3 -y
-python3 looper_cli.py camera exposure set central-camera --ae-max-ms 3 -y
-python3 looper_cli.py camera exposure set stereo --auto -y
-python3 looper_cli.py camera exposure reset stereo -y
-python3 looper_cli.py camera exposure debug enable -y
-python3 looper_cli.py camera exposure debug disable -y
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure show --json
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set stereo --manual-ms 3 -y
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set central-camera --ae-max-ms 3 -y
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set stereo --auto -y
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset stereo -y
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug enable
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug disable
 ```
 
 - Both stereo cameras share one exposure setting. Use `show` to check supported targets and compare saved and factory values.
 - For linear 2-lane SC132GS stereo, the device accepts up to 15.80 ms. For central IMX415 capture at 1080p 30 fps, the limit is 33.21 ms. These limits apply to both manual exposure and the AE ceiling. `show` reports the limit for either matching mode.
 - `--auto` uses the saved AE limit. `--ae-max-ms` enables AE and sets the limit. A limit of `0` uses factory tuning. `reset` restores both exposure settings for the selected camera.
 - Changes restart the camera service. The ISP validates manual exposure during startup, so an out-of-range value can briefly interrupt capture. If startup cannot be confirmed, the device restores the previous configuration and restarts again.
-- `debug` controls the `camera_param` topic in ROS mode.
+- In ROS mode, `debug enable` turns on exposure reporting and opens the live view when available. Press Ctrl+C to stop viewing. Use `debug disable` to turn off reporting on the device. If the CLI cannot display the live feed, use `show` to check whether reporting is enabled.
 
 On EgoHalo and Insight 7 Duo, use the `quad` target for a shared exposure time and manual analog gain across the direct-capture cameras.
 
 ```bash
-python3 looper_cli.py camera exposure set quad --manual-ms 3 --analog-gain 1
-python3 looper_cli.py camera exposure set quad --ae-max-ms 5
-python3 looper_cli.py camera exposure set quad --auto
-python3 looper_cli.py camera exposure reset quad
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --manual-ms 3 --analog-gain 1
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --ae-max-ms 5
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --auto
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset quad
 ```
 
 `--analog-gain` takes a multiplier and can be saved by itself. It applies in manual mode. On EgoHalo firmware with `quad_ae_max_exposure_ms`, `--ae-max-ms` switches to auto exposure and sets the shared ceiling. A value of `0` selects factory AE tuning. The device checks the ISP range at startup and blocks changes while recording. `reset quad` restores the supported factory exposure settings.

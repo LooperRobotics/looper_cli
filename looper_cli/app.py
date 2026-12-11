@@ -1242,7 +1242,9 @@ def build_parser() -> argparse.ArgumentParser:
     exposure_set.add_argument("--analog-gain", type=float, help="Save the manual analog gain multiplier for quad")
     exposure_reset = exposure_commands.add_parser("reset", help="Restore the camera's factory exposure settings")
     exposure_reset.add_argument("target", choices=("stereo", "central-camera", "quad"))
-    exposure_debug = exposure_commands.add_parser("debug", help="Enable or disable the ROS camera_param topic")
+    exposure_debug = exposure_commands.add_parser(
+        "debug", help="Enable and view the ROS camera_param topic, or disable it"
+    )
     exposure_debug.add_argument("action", choices=("enable", "disable"))
     for command in (exposure_set, exposure_reset, exposure_debug):
         command.add_argument("-y", "--yes", action="store_true", help="Skip the confirmation prompt")

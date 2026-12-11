@@ -6,6 +6,7 @@ from http.client import HTTPException
 import math
 import os
 import re
+import subprocess
 import time
 from typing import Optional
 from urllib.error import HTTPError, URLError
@@ -308,6 +309,51 @@ def _describe_quad_exposure(setting: dict) -> str:
     return f"auto, saved manual analog gain {gain:g}x"
 
 
+def _watch_camera_exposure(session: DeviceSession) -> None:
+    camera = _settings_data(_device_json_get(session, CAMERA_CONFIG_ENDPOINT), "Cannot read camera topic configuration")
+    domain = _settings_data(_device_json_get(session, ROS_DOMAIN_ID_ENDPOINT), "Cannot read ROS domain ID")
+    domain_id = str(domain.get("rosDomainId", ""))
+    if not re.fullmatch(r"[0-9]+", domain_id):
+        raise LooperCliError("The device did not provide a numeric ROS domain ID")
+    topic_parts = [camera.get("cameraNamespace"), camera.get("cameraName")]
+    if not all(isinstance(part, str) and part.strip("/") for part in topic_parts):
+        raise LooperCliError("The device did not provide a camera namespace and name")
+    topic = "/" + "/".join(part.strip("/") for part in topic_parts) + "/camera_param"
+
+    log(f"Viewing {topic} on ROS domain {domain_id}. Press Ctrl+C to stop viewing.")
+    result = subprocess.run(
+        [
+            "bash", "-c",
+            """
+            looper_topic=$1
+            looper_domain_id=$2
+            if ! command -v ros2 >/dev/null && [ -r /opt/ros/humble/setup.bash ]; then
+                . /opt/ros/humble/setup.bash >/dev/null || exit 1
+            fi
+            if ! command -v ros2 >/dev/null; then
+                echo "ROS 2 is unavailable on this computer. Load ROS 2 Humble to view exposure." >&2
+                exit 1
+            fi
+            if ! ros2 interface show vision_msgs/msg/CameraExposure >/dev/null 2>&1; then
+                if [ -r "$HOME/ego_ros_ws/install/local_setup.bash" ]; then
+                    . "$HOME/ego_ros_ws/install/local_setup.bash" >/dev/null || exit 1
+                fi
+                if ! ros2 interface show vision_msgs/msg/CameraExposure >/dev/null 2>&1; then
+                    echo "CameraExposure is unavailable. Build or load the matching LooperHub vision_msgs workspace. See the CLI README." >&2
+                    exit 1
+                fi
+            fi
+            export ROS_DOMAIN_ID="$looper_domain_id" ROS_LOCALHOST_ONLY=0
+            exec ros2 topic echo --no-daemon "$looper_topic" vision_msgs/msg/CameraExposure
+            """,
+            "looper-exposure", topic, domain_id,
+        ],
+        check=False,
+    )
+    if result.returncode != 0:
+        raise LooperCliError(f"Local ROS viewer exited with status {result.returncode}")
+
+
 def camera_exposure_set(args, session: DeviceSession) -> int:
     if args.exposure_command == "debug":
         payload = {"target": "debug", "enabled": args.action == "enable"}
@@ -355,6 +401,13 @@ def camera_exposure_set(args, session: DeviceSession) -> int:
         raise LooperCliError("Exposure change unconfirmed. Check with 'camera exposure show'.") from exc
     _settings_data(response, "Cannot set camera exposure")
     log(response.get("message") or "Exposure configuration saved")
+    if args.exposure_command == "debug" and args.action == "enable":
+        try:
+            _watch_camera_exposure(session)
+        except (OSError, HTTPException, ValueError, LooperCliError) as exc:
+            if isinstance(exc, HTTPError):
+                exc.close()
+            log(f"Exposure debug is enabled on the device. Local viewing failed: {exc}")
     return 0
 
 
