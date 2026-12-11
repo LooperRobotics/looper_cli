@@ -337,7 +337,7 @@ python3 looper_cli.py ros topic set --node-name insight_full --camera-namespace 
 
 #### 相机曝光
 
-**1. 在电脑上连接设备并查看设置**
+##### 连接设备并查看设置
 
 在电脑上打开终端，进入解压后包含 `looper_cli.py` 的目录。以下示例使用默认 USB 地址 `http://169.254.10.1`。如果设备使用其他地址，把命令中的地址换成实际的 Web 管理页地址。还没有 CLI 时，参见[通过设备接口下载 CLI](#通过设备接口下载-cli)。
 
@@ -345,11 +345,13 @@ python3 looper_cli.py ros topic set --node-name insight_full --camera-namespace 
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure show
 ```
 
-`show` 会显示设备模式、支持的目标、保存值、出厂值和 ROS 曝光调试状态。识别到下表档位时，还会显示当前允许设置的最大值。需要 JSON 时，在命令末尾加 `--json`。省略 `--device-base-url` 时，CLI 会自动探测设备。连接了多台设备时，用 `--device-base-url` 选定要操作的设备。
+`show` 会显示设备模式、支持的目标、保存值、出厂值和曝光调试状态。`Stereo` 可用时，使用下面的 Insight 命令。`Quad` 可用时，使用 EgoHalo 和 Insight 7 Duo 的命令。需要 JSON 时，在命令末尾加 `--json`。
 
-**2. 选择相机并设置曝光**
+写入命令默认需要确认，在末尾加 `-y` 可跳过确认。设置有变化时，相机会重启，采集可能短暂中断。若新配置导致相机启动失败，设备会尝试恢复旧配置并再次启动。设置后可用 `show` 核对保存值。
 
-`stereo` 是双目相机，左右目共用一组曝光设置。`central-camera` 是中央 RGB 相机。根据 `show` 的结果，选择支持的目标和所需的命令。
+##### Insight 双目和中央 RGB
+
+Insight 双目使用 `stereo`，左右目共用一组曝光设置。带中央 RGB 的设备可用 `central-camera` 单独设置中央相机。按需要选择命令。
 
 | 相机采集档位 | 手动曝光和 AE 上限的最大值 |
 | --- | --- |
@@ -359,25 +361,51 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure show
 超过表中对应档位最大值的请求会在写入前被拒绝，因此不会触发相机服务重启。
 
 ```bash
-# 手动曝光固定为 3 毫秒
+# 设置 Insight 双目手动曝光
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set stereo --manual-ms 3
-python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set central-camera --manual-ms 3
 
-# 启用自动曝光，并将上限设为 3 毫秒
+# 设置 Insight 双目 AE 上限
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set stereo --ae-max-ms 3
+
+# 单独设置 Insight 中央 RGB
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set central-camera --manual-ms 3
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set central-camera --ae-max-ms 3
 
-# 切回自动曝光，沿用已保存的上限
+# 双目切回自动曝光，沿用已保存的上限
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set stereo --auto
+
+# 按需恢复双目或中央 RGB 的出厂曝光设置
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset stereo
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset central-camera
 ```
 
-`--ae-max-ms 0` 会启用自动曝光并使用出厂 AE 调参。写入命令默认需要确认，在命令末尾加 `-y` 可跳过确认。设置有变化时，相机服务会重启，采集可能短暂中断。手动曝光值超出 ISP 支持范围时，相机可能启动失败，设备会尝试恢复旧配置并再次启动。
+`--ae-max-ms 0` 会启用自动曝光并使用出厂 AE 调参。`reset` 同时恢复所选相机的手动曝光值和 AE 上限。
 
-设置后再次运行 `show`，确认对应相机的保存值。设备处于 ROS 模式时，还可以按下一步检查实际曝光。
+##### EgoHalo 和 Insight 7 Duo 曝光
 
-**3. 查看实时曝光**
+EgoHalo 的四路相机和 Insight 7 Duo 的两路直连相机在 `show` 中都显示为 `Quad`。设置时使用小写 `quad`，同一设备的这些相机共用一组曝光时间和模拟增益。出厂配置为自动曝光，手动模拟增益默认 `1.0x`。按需选择下面的命令。
 
-设备处于 ROS 模式时，在电脑上运行下面的命令开启曝光调试。设备确认开启后，CLI 会尝试在当前终端显示实时曝光数据。
+```bash
+# 给直连相机设置 3 毫秒手动曝光和 1.0x 模拟增益
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --manual-ms 3 --analog-gain 1
+
+# 在支持 AE 上限的 EgoHalo 固件上，将四路上限设为 5 毫秒
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --ae-max-ms 5
+
+# 切回自动曝光
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --auto
+
+# 恢复该目标支持的出厂曝光设置
+python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset quad
+```
+
+支持 AE 上限的 EgoHalo 固件会在 `show` 中显示保存的上限和出厂值，`--auto` 沿用已保存的上限，`--ae-max-ms 0` 使用出厂 AE 调参。`--analog-gain` 可以单独保存，手动曝光时生效。
+
+录制中会拒绝修改。
+
+##### 查看实时曝光（通用）
+
+设备处于 ROS 模式时，在电脑上开启曝光调试。设备确认开启后，CLI 会尝试在当前终端显示实时曝光数据。
 
 ```bash
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug enable
@@ -385,39 +413,11 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debu
 
 `camera_index` 为 `0`、`1`、`2` 时分别对应双目左、双目右和中央 RGB。EgoHalo 的两侧相机对应 `3` 和 `4`。`manual_attr.exp_time` 的单位是秒，`0.003` 秒等于 3 毫秒。手动曝光读数可能因传感器的曝光步长而略有差异。自动曝光读数会随光线变化。
 
-按 `Ctrl+C` 停止查看，设备仍会发布曝光数据。如果 CLI 提示本地无法显示，可以用 `show` 确认设备的调试开关状态。
-
-**4. 恢复出厂曝光或关闭调试**
-
-`reset` 同时恢复所选相机的手动曝光值和 AE 上限。调试话题可单独关闭。
+按 `Ctrl+C` 停止查看，设备仍会发布曝光数据。如果 CLI 提示本地无法显示，可以用 `show` 确认设备的调试开关状态。运行下面的命令可关闭发布。
 
 ```bash
-python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset stereo
-python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset central-camera
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug disable
 ```
-
-#### EgoHalo 和 Insight 7 Duo 曝光
-
-沿用上面的设备地址和 `camera exposure show`。这两款设备使用 `quad` 目标，为直连相机共用一组曝光时间和模拟增益。曝光时间单位为毫秒，模拟增益为倍率，出厂配置为自动曝光和 `1.0x` 模拟增益。
-
-```bash
-# 给直连相机设置 3 毫秒手动曝光和 1.0x 模拟增益
-python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --manual-ms 3 --analog-gain 1
-
-# EgoHalo 启用自动曝光，并把四路的曝光上限设为 5 毫秒
-python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --ae-max-ms 5
-
-# 切回自动曝光，沿用已保存的 AE 上限和模拟增益设置
-python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set quad --auto
-
-# 恢复该目标支持的出厂曝光设置
-python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset quad
-```
-
-支持 AE 上限的 EgoHalo 固件会在 `show` 中显示保存的上限和出厂值。使用 `--ae-max-ms 0` 可启用出厂 AE 调参。`--analog-gain` 可以单独保存，手动曝光时生效。
-
-录制中会拒绝修改。配置变更后相机会重启，若新配置启动失败，设备会尝试恢复旧配置并再次启动。实时曝光的查看方式与上面相同。
 
 `deep-flow show`、`deep-flow enable`、`deep-flow disable` 与 `deep-flow set`
 
