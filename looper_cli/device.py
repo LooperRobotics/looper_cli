@@ -20,6 +20,7 @@ from looper_cli.http import (
     build_headers,
     http_get_bytes,
     http_json,
+    open_request,
 )
 from looper_cli.output import log
 
@@ -33,6 +34,7 @@ STEREO_FORMAT_ENDPOINT = "/api/stereo-format"
 CAMERA_FORMAT_ENDPOINT = "/api/camera-format"
 CAMERA_FORMAT_OPTIONS_ENDPOINT = "/api/camera-format-options"
 CAMERA_EXPOSURE_ENDPOINT = "/api/camera-exposure"
+CAMERA_EXPOSURE_STREAM_ENDPOINT = "/api/camera-exposure/stream"
 DEEP_FLOW_ENDPOINT = "/api/deep-flow"
 HAND_ENDPOINT = "/api/hand"
 MODEL_SETTING_ENDPOINT = "/api/model-setting"
@@ -310,6 +312,57 @@ def _describe_quad_exposure(setting: dict) -> str:
 
 
 def _watch_camera_exposure(session: DeviceSession) -> None:
+    try:
+        stream = open_request(
+            _device_url(session, CAMERA_EXPOSURE_STREAM_ENDPOINT),
+            headers={"Accept": "text/event-stream"},
+            timeout=20,
+        )
+    except HTTPError as exc:
+        with exc:
+            if exc.code == 404:
+                log("This device Web service needs an update for viewing without local ROS. Trying the local ROS viewer.")
+            else:
+                try:
+                    message = json.loads(exc.read(4096)).get("message")
+                except (ValueError, AttributeError):
+                    message = None
+                message = message or f"Device live exposure request failed (HTTP {exc.code})"
+                if exc.code != 501:
+                    raise LooperCliError(message) from exc
+                log(f"{message}. Trying the local ROS viewer.")
+        _watch_camera_exposure_ros(session)
+        return
+
+    with stream:
+        if stream.headers.get_content_type() != "text/event-stream":
+            raise LooperCliError("The device did not return a live exposure stream")
+        log("Viewing live exposure from the device. Press Ctrl+C to stop viewing.")
+        for line in iter(lambda: stream.readline(65536 + 16), b""):
+            if not line.startswith(b"data: "):
+                continue
+            sample = json.loads(line[6:])
+            if not isinstance(sample, dict):
+                raise LooperCliError("Invalid live exposure sample from the device")
+            if "message" in sample:
+                raise LooperCliError(str(sample["message"]))
+            if isinstance(sample.get("ros_yaml"), str):
+                print(sample["ros_yaml"].rstrip("\n"), "---", sep="\n", flush=True)
+                continue
+            index, exposure, analog, digital = (
+                sample.get(key) for key in ("camera_index", "exposure_ms", "analog_gain", "digital_gain")
+            )
+            if type(index) is not int or any(type(value) not in (int, float) for value in (exposure, analog, digital)):
+                raise LooperCliError("Invalid live exposure sample from the device")
+            # Earlier device streams only carry these four measurements.
+            print(
+                f"camera_index: {index}\nmanual_attr:\n  exp_time: {exposure / 1000}\n"
+                f"  again: {analog}\n  dgain: {digital}\n---", flush=True,
+            )
+        raise LooperCliError("The device closed the live exposure stream")
+
+
+def _watch_camera_exposure_ros(session: DeviceSession) -> None:
     camera = _settings_data(_device_json_get(session, CAMERA_CONFIG_ENDPOINT), "Cannot read camera topic configuration")
     domain = _settings_data(_device_json_get(session, ROS_DOMAIN_ID_ENDPOINT), "Cannot read ROS domain ID")
     domain_id = str(domain.get("rosDomainId", ""))
@@ -339,7 +392,7 @@ def _watch_camera_exposure(session: DeviceSession) -> None:
                     . "$HOME/ego_ros_ws/install/local_setup.bash" >/dev/null || exit 1
                 fi
                 if ! ros2 interface show vision_msgs/msg/CameraExposure >/dev/null 2>&1; then
-                    echo "CameraExposure is unavailable. Build or load the matching LooperHub vision_msgs workspace. See the CLI README." >&2
+                    echo "CameraExposure is unavailable in local ROS." >&2
                     exit 1
                 fi
             fi
@@ -407,7 +460,7 @@ def camera_exposure_set(args, session: DeviceSession) -> int:
         except (OSError, HTTPException, ValueError, LooperCliError) as exc:
             if isinstance(exc, HTTPError):
                 exc.close()
-            log(f"Exposure debug is enabled on the device. Local viewing failed: {exc}")
+            log(f"Exposure debug is enabled on the device. Live viewing failed: {exc}")
     return 0
 
 

@@ -405,15 +405,15 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure rese
 
 ##### 查看实时曝光（通用）
 
-设备处于 ROS 模式时，在电脑上开启曝光调试。设备确认开启后，CLI 会尝试在当前终端显示实时曝光数据。
+设备处于 ROS 模式并使用默认的 Fast DDS 时，在电脑上运行下面的命令。设备 Web 服务升级到支持实时曝光的版本后，CLI 会直接显示设备的实时曝光数据，电脑无需安装 ROS。
 
 ```bash
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug enable
 ```
 
-`camera_index` 为 `0`、`1`、`2` 时分别对应双目左、双目右和中央 RGB。EgoHalo 的两侧相机对应 `3` 和 `4`。`manual_attr.exp_time` 的单位是秒，`0.003` 秒等于 3 毫秒。手动曝光读数可能因传感器的曝光步长而略有差异。自动曝光读数会随光线变化。
+终端按 `ros2 topic echo` 的格式显示。展开的 `manual_attr` 中，`exp_time` 是曝光时间，单位为秒（0.003 秒等于 3 毫秒），`again` 和 `dgain` 分别是模拟增益和数字增益。较早版本的设备 Web 服务可能只返回这些读数和相机编号。编号 `0`、`1`、`2` 分别对应双目左、双目右和中央 RGB。EgoHalo 的两侧相机对应 `3` 和 `4`。手动曝光读数可能因传感器的曝光步长而略有差异。自动曝光读数会随光线变化。
 
-按 `Ctrl+C` 停止查看，设备仍会发布曝光数据。如果 CLI 提示本地无法显示，可以用 `show` 确认设备的调试开关状态。运行下面的命令可关闭发布。
+按 `Ctrl+C` 停止查看，设备仍会发布曝光数据。运行下面的命令可关闭发布。
 
 ```bash
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug disable
@@ -507,6 +507,7 @@ python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings upload RECORDIN
 - `/api/camera-format` (GET/POST 中央相机配置)
 - `/api/camera-format-options` (GET 可用中央相机选项)
 - `/api/camera-exposure` (GET/POST 手动曝光、AE 上限和 ROS 曝光调试设置)
+- `/api/camera-exposure/stream` (GET 实时曝光和增益)
 - `/api/write-model` (POST 检测模型文件)
 - `/api/quad-video-format` (GET/POST EgoHalo 四目编码)
 - `/api/fan-speed` (GET EgoHalo 风扇)

@@ -393,13 +393,13 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure rese
 
 ##### View live exposure on either device
 
-In ROS mode, run the following command to enable and view live exposure data.
+With the device in ROS mode and using the default Fast DDS setting, run the following command. Once the device Web service has been updated to a version with live exposure support, the CLI displays measurements directly from the device without requiring ROS on your computer.
 
 ```bash
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug enable
 ```
 
-`manual_attr.exp_time` is reported in seconds. For example, `0.003` seconds is 3 ms. Press Ctrl+C to stop viewing. If the live feed is unavailable, use `show` to check whether exposure reporting is enabled. Run the following command to turn off reporting on the device.
+The terminal uses the same layout as `ros2 topic echo`. Under `manual_attr`, `exp_time` is in seconds (0.003 s = 3 ms), and `again` and `dgain` are the analog and digital gain. Older device Web services may return only these measurements and the camera index. Indices `0`, `1`, and `2` identify the stereo left, stereo right, and central RGB cameras. Indices `3` and `4` identify EgoHalo's side cameras. Press Ctrl+C to stop viewing. Run the following command to turn off reporting on the device.
 
 ```bash
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug disable
@@ -492,6 +492,7 @@ The current CLI covers these confirmed device-local APIs:
 - `/api/camera-format` (GET/POST central camera configuration)
 - `/api/camera-format-options` (GET available central camera options)
 - `/api/camera-exposure` (GET/POST manual exposure, AE limits and ROS exposure debug settings)
+- `/api/camera-exposure/stream` (GET live exposure and gain)
 - `/api/write-model` (POST a detection model file)
 - `/api/quad-video-format` (GET/POST EgoHalo quad encoding)
 - `/api/fan-speed` (GET EgoHalo fan speed)
