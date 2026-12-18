@@ -364,7 +364,7 @@ Insight 双目使用 `stereo`，左右目共用一组曝光设置。带中央 RG
 | 相机采集档位 | 手动曝光和 AE 上限的最大值 |
 | --- | --- |
 | 双目 SC132GS（线性，2 lane） | 15.80 ms |
-| 中央 RGB IMX415（1080p，30 fps） | 33.21 ms |
+| 中央 RGB IMX415（1080p，30 fps） | 33.2 ms |
 
 超过表中对应档位最大值的请求会在写入前被拒绝，因此不会触发相机服务重启。
 
@@ -413,7 +413,6 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure rese
 
 ##### 查看实时曝光（通用）
 
-设备处于 ROS 模式并使用默认的 Fast DDS 时，在电脑上运行下面的命令。设备 Web 服务升级到支持实时曝光的版本后，CLI 会直接显示设备的实时曝光数据，电脑无需安装 ROS。
 
 ```bash
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure debug enable
