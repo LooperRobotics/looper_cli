@@ -21,6 +21,7 @@ Current capability coverage:
 - Stereo camera configuration inspection and update
 - Central camera configuration inspection and update
 - Manual exposure, AE exposure limits, and ROS exposure debugging
+- Sensor VIO switch inspection and toggling
 - Sensor pose covariance publish inspection and update
 - Deep flow (depth estimation) switch inspection and toggling
 - Ego hand landmark detection (`enable_hand`) switch inspection and toggling
@@ -186,6 +187,13 @@ python3 looper_cli.py camera central-camera list
 python3 looper_cli.py camera central-camera show
 # Set the central camera option using one of the listed values
 python3 looper_cli.py camera central-camera set --option 'mjpg 1088x1920 30fps' -y
+
+# View the current sensor VIO switch setting
+python3 looper_cli.py sensor vio show
+# Enable VIO
+python3 looper_cli.py sensor vio enable -y
+# Disable VIO
+python3 looper_cli.py sensor vio disable -y
 
 # View current sensor pose covariance publish setting
 python3 looper_cli.py sensor pose-cov show
@@ -499,6 +507,7 @@ The current CLI covers these confirmed device-local APIs:
 - `/api/export/v1/` (EgoHalo recording export protocol)
 - `/api/deep-flow` (GET/POST deep flow switch configuration)
 - `/api/hand` (GET/POST `enable_hand` hand landmark detection switch)
+- `/api/sensor-vio` (GET/POST `enable_vio` VIO switch configuration)
 
 ## Troubleshooting
 

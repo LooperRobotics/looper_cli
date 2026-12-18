@@ -55,6 +55,8 @@ from looper_cli.device import (
     ros_topic_show,
     sensor_pose_cov_set,
     sensor_pose_cov_show,
+    sensor_vio_set,
+    sensor_vio_show,
     system_recovery,
     system_info_show,
     system_sync_time,
@@ -220,6 +222,18 @@ def command_model_setting_show(args) -> int:
 
 def command_model_setting_set(args) -> int:
     return model_setting_set(args, DeviceSession(args.device_base_url))
+
+
+def command_sensor_vio_show(args) -> int:
+    return sensor_vio_show(args, DeviceSession(args.device_base_url))
+
+
+def command_sensor_vio_enable(args) -> int:
+    return sensor_vio_set(args, DeviceSession(args.device_base_url), enabled=True)
+
+
+def command_sensor_vio_disable(args) -> int:
+    return sensor_vio_set(args, DeviceSession(args.device_base_url), enabled=False)
 
 
 def command_sensor_pose_cov_show(args) -> int:
@@ -1459,8 +1473,11 @@ def build_parser() -> argparse.ArgumentParser:
         "sensor",
         help="Sensor settings commands",
         **_help_text(
-            "Inspect or toggle sensor-related configuration, including pose covariance publishing.",
+            "Inspect or toggle sensor-related configuration, including VIO and pose covariance publishing.",
             [
+                "python3 looper_cli.py sensor vio show",
+                "python3 looper_cli.py sensor vio enable -y",
+                "python3 looper_cli.py sensor vio disable -y",
                 "python3 looper_cli.py sensor pose-cov show",
                 "python3 looper_cli.py sensor pose-cov enable -y",
                 "python3 looper_cli.py sensor pose-cov disable -y",
@@ -1470,6 +1487,62 @@ def build_parser() -> argparse.ArgumentParser:
     sensor_subparsers = sensor_parser.add_subparsers(
         dest="sensor_command", required=True
     )
+    sensor_vio_parser = sensor_subparsers.add_parser(
+        "vio",
+        help="VIO switch setting",
+        **_help_text(
+            "Show or toggle the enable_vio sensor setting.",
+            [
+                "python3 looper_cli.py sensor vio show",
+                "python3 looper_cli.py sensor vio enable -y",
+                "python3 looper_cli.py sensor vio disable -y",
+            ],
+        ),
+    )
+    sensor_vio_subparsers = sensor_vio_parser.add_subparsers(
+        dest="sensor_vio_command", required=True
+    )
+    sensor_vio_show_parser = sensor_vio_subparsers.add_parser(
+        "show",
+        help="Show whether VIO is enabled",
+        **_help_text(
+            "Show whether the sensor enable_vio setting is supported and enabled.",
+            ["python3 looper_cli.py sensor vio show"],
+        ),
+    )
+    sensor_vio_show_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the raw sensor VIO JSON response",
+    )
+    sensor_vio_show_parser.set_defaults(func=command_sensor_vio_show)
+
+    sensor_vio_enable_parser = sensor_vio_subparsers.add_parser(
+        "enable",
+        help="Enable VIO",
+        **_help_text(
+            "Turn on enable_vio on the device.",
+            ["python3 looper_cli.py sensor vio enable -y"],
+        ),
+    )
+    sensor_vio_enable_parser.add_argument(
+        "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
+    )
+    sensor_vio_enable_parser.set_defaults(func=command_sensor_vio_enable)
+
+    sensor_vio_disable_parser = sensor_vio_subparsers.add_parser(
+        "disable",
+        help="Disable VIO",
+        **_help_text(
+            "Turn off enable_vio on the device.",
+            ["python3 looper_cli.py sensor vio disable -y"],
+        ),
+    )
+    sensor_vio_disable_parser.add_argument(
+        "-y", "--yes", action="store_true", help="Skip the confirmation prompt"
+    )
+    sensor_vio_disable_parser.set_defaults(func=command_sensor_vio_disable)
+
     sensor_pose_cov_parser = sensor_subparsers.add_parser(
         "pose-cov",
         help="Pose covariance publish setting",

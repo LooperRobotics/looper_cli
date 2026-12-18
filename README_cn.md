@@ -21,6 +21,7 @@
 - 立体相机配置的查询和更新
 - 中央相机配置的查询和更新
 - 手动曝光、AE 曝光上限和 ROS 曝光调试话题的查询和设置
+- 传感器 VIO 开关的查询和切换
 - 深度流（深度估计）开关的查询和切换
 - Ego 手部关键点检测开关（`enable_hand`）的查询和切换
 - 检查和更新与 Web 模型设置页对齐的检测模型配置
@@ -189,6 +190,13 @@ python3 looper_cli.py camera central-camera list
 python3 looper_cli.py camera central-camera show
 # 使用列出的值之一设置中央相机配置
 python3 looper_cli.py camera central-camera set --option 'mjpg 1088x1920 30fps' -y
+
+# 查看当前传感器 VIO 开关设置
+python3 looper_cli.py sensor vio show
+# 开启 VIO
+python3 looper_cli.py sensor vio enable -y
+# 关闭 VIO
+python3 looper_cli.py sensor vio disable -y
 
 # 查看当前传感器姿态协方差发布设置
 python3 looper_cli.py sensor pose-cov show
@@ -502,6 +510,7 @@ python3 looper_cli.py --device-base-url "$DEVICE_URL" recordings upload RECORDIN
 - `/api/upload` (支持备份现有文件的多部分表单文件上传)
 - `/api/restore` (恢复备份文件)
 - `/api/sensor-pose-cov` (GET/POST publish_pose_cov 配置)
+- `/api/sensor-vio` (GET/POST `enable_vio` VIO 开关配置)
 - `/api/stereo-config` (GET 设备支持的双目格式)
 - `/api/stereo-format` (GET/POST 双目格式和 Insight HDR)
 - `/api/camera-format` (GET/POST 中央相机配置)

@@ -38,6 +38,7 @@ CAMERA_EXPOSURE_STREAM_ENDPOINT = "/api/camera-exposure/stream"
 DEEP_FLOW_ENDPOINT = "/api/deep-flow"
 HAND_ENDPOINT = "/api/hand"
 MODEL_SETTING_ENDPOINT = "/api/model-setting"
+SENSOR_VIO_ENDPOINT = "/api/sensor-vio"
 SENSOR_POSE_COV_ENDPOINT = "/api/sensor-pose-cov"
 ROS_DOMAIN_ID_ENDPOINT = "/api/ros-domain-id"
 CAMERA_CONFIG_ENDPOINT = "/api/camera-config"
@@ -1729,6 +1730,72 @@ def model_setting_set(args, session: DeviceSession) -> int:
         return 0
 
     log(response.get("message") or "Model settings updated successfully")
+    return 0
+
+
+def sensor_vio_show(args, session: DeviceSession) -> int:
+    payload = _device_json_get(session, SENSOR_VIO_ENDPOINT)
+    if args.json:
+        print_json(payload)
+        return 0
+    data = _settings_data(payload, "Failed to read VIO setting")
+    if data.get("supported") is not True:
+        state = "unavailable"
+    else:
+        enable_vio = data.get("enable_vio")
+        if not isinstance(enable_vio, bool):
+            raise LooperCliError("Invalid VIO setting response")
+        state = "on" if enable_vio else "off"
+    _print_key_values(
+        "Sensor VIO",
+        [
+            ("Device Endpoint", session.ensure_resolved()),
+            ("Enable VIO", state),
+        ],
+    )
+    return 0
+
+
+def sensor_vio_set(args, session: DeviceSession, enabled: bool) -> int:
+    action = "enable" if enabled else "disable"
+    if not args.yes:
+        answer = (
+            input(f"Proceed to {action} VIO? [y/N]: ").strip().lower()
+        )
+        if answer not in {"y", "yes"}:
+            log("Aborted by user")
+            return 1
+
+    try:
+        payload = _device_json_post(
+            session,
+            SENSOR_VIO_ENDPOINT,
+            {"enable_vio": enabled},
+            timeout=30.0,
+        )
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+        message = None
+        if body:
+            try:
+                error_payload = json.loads(body)
+                if isinstance(error_payload, dict):
+                    message = error_payload.get("message")
+            except json.JSONDecodeError:
+                message = body
+        exc.close()
+        raise LooperCliError(
+            f"VIO setting update failed: {message or exc.reason}"
+        ) from exc
+    if not isinstance(payload, dict) or not payload.get("success"):
+        message = (
+            payload.get("message") if isinstance(payload, dict) else "request failed"
+        )
+        raise LooperCliError(f"VIO setting update failed: {message}")
+    actual = (payload.get("data") or {}).get("enable_vio")
+    if isinstance(actual, bool) and actual != enabled:
+        raise LooperCliError(f"Requested enable_vio={enabled}, device reports {actual}")
+    log(payload.get("message") or f"VIO {action}d successfully")
     return 0
 
 
