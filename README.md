@@ -356,6 +356,22 @@ Write commands ask for confirmation by default. Add `-y` to skip confirmation. C
 
 Use `stereo` for both eyes on Insight. On a device with a central RGB camera, use `central-camera` to configure that camera separately. Run the commands you need.
 
+Run `camera exposure show` to check the maximum for the current capture mode (`max_exposure_ms` in JSON). This version of the device Web service enforces the following limits for recognized modes. Only the maximum is rounded down to a whole millisecond. You can still enter fractional values within the limit.
+
+| Camera capture mode | Maximum manual exposure or AE ceiling |
+| --- | --- |
+| SC132GS stereo (1088×1280, linear, 1 lane, 20/30 fps) | 30 ms |
+| SC132GS stereo (1088×1280, linear, 1 lane, 40 fps) | 24 ms |
+| SC132GS stereo (1088×1280, linear, 1 lane, 50 fps) | 19 ms |
+| SC132GS stereo (1088×1280, linear, 1 lane, 60 fps) | 16 ms |
+| SC132GS stereo (1088×1280, linear, 2 lanes, 20/30/60 fps) | 15 ms |
+| SC132GS stereo (1088×1280, HDR, 2 lanes, 30 fps) | 11 ms |
+| IMX415 central RGB (1080p, 30 fps, 4 lanes) | 33 ms |
+
+For example, the 50 fps, 1-lane mode accepts 18.95 ms and 19 ms. A request for 19.01 ms returns HTTP 400 without saving changes or restarting the camera service. A missing maximum does not mean exposure is unrestricted.
+
+When you change the stereo format or toggle HDR, the device checks only the active setting against the new limit. In manual mode it checks the exposure time. In auto mode it checks the AE ceiling. If the change is rejected, lower the active value first. Manual mode preserves the saved AE ceiling. If `--auto` rejects that ceiling in the new mode, use `--ae-max-ms` with a valid value or `--ae-max-ms 0` for factory AE tuning.
+
 ```bash
 # Set Insight stereo manual exposure
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set stereo --manual-ms 3
@@ -374,8 +390,6 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure set 
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset stereo
 python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure reset central-camera
 ```
-
-For linear 2-lane SC132GS stereo, the limit is 15.80 ms. For central IMX415 capture at 1080p 30 fps, the limit is 33.21 ms. Each limit applies to both manual exposure and the AE ceiling. `show` reports the limit for matching modes.
 
 `--ae-max-ms 0` selects factory AE tuning. `reset` restores both exposure settings for the selected camera.
 
