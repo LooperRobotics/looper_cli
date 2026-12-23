@@ -357,11 +357,46 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure show
 
 写入命令默认需要确认，在末尾加 `-y` 可跳过确认。设置有变化时，相机会重启，采集可能短暂中断。若新配置导致相机启动失败，设备会尝试恢复旧配置并再次启动。设置后可用 `show` 核对保存值。
 
+##### 各机型的出厂自动曝光上限
+
+先按设备型号和模组编号（`/app/ProductInfo` 中的 `MODULE_NUMBER`）查表。下表列出**出厂采集档位下的自动曝光（AE）上限**。左右目共用一个上限，中央 RGB 单独设置。没有中央 RGB 的机型用“—”表示。
+
+| 设备 | 模组编号 | 双目或相机组 | 默认 AE 上限 | 中央 RGB | RGB 默认 AE 上限 |
+| --- | --- | --- | ---: | --- | ---: |
+| Insight 3 | 211C | SC132GS 彩色双目 | 3 ms | — | — |
+| Insight 7 | 309A | SC132GS 灰度双目 | 1 ms | SC835HAI | 10 ms |
+| Insight 7 | 311A、1T16 | SC132GS 彩色双目 | 3 ms | SC835HAI | 10 ms |
+| Insight 9 | 308A、308B、308C | SC132GS 灰度双目 | 1 ms | IMX415 | 20 ms |
+| Insight 9、9P、9G | 311B | SC132GS 彩色双目 | 3 ms | SC835HAI | 10 ms |
+| Insight 7 Duo | 2T30 | SC235HGS 双路直连（`quad`） | 3 ms | — | — |
+| EgoHalo、EgoHalo H1 | 2T30 | SC235HGS 四目（`quad`） | 3 ms | — | — |
+| EgoHalo H1 | 2T36 | OG02D10 四目（`quad`） | 10 ms | — | — |
+
+**说明**
+
+- 自动曝光（AE）模式下，相机会根据光照自动调整曝光时间。
+- `ae_max_ms` 为 `0` 时，使用当前模式的出厂默认曝光上限。`max_exposure_ms` 是你可以设置的最大值。
+- 双目开启 HDR 后，默认 AE 上限为 3 ms。
+
+##### 按输出格式查看中央 RGB 曝光上限
+
+先在上表查找设备的中央 RGB 型号，再用 `camera central-camera show` 查看当前格式，或用 `camera central-camera list` 列出可选格式。下表按 Web 或 CLI 选定的输出格式列出**默认 AE 上限 / 可设置最大值**，单位为毫秒。— 表示该型号不提供此格式。
+
+| RGB 输出格式 | SC835HAI（默认 / 最大） | IMX415（默认 / 最大） |
+| --- | ---: | ---: |
+| `mjpg 1088x1920 30fps` | 10 / 33 | 20 / 33 |
+| `mjpg 1920x1080 30fps` | 15 / 33 | 30 / 30 |
+| `mjpg 1280x720 30fps` | 15 / 33 | 30 / 30 |
+| `mjpg 640x480 30fps` | 15 / 33 | 20 / 33 |
+| `nv12 720x1200 20fps` | — | 20 / 33 |
+| `nv12 544x960 20fps` | — | 20 / 33 |
+| `nv12 544x960 30fps` | — | 20 / 33 |
+
 ##### Insight 双目和中央 RGB
 
 Insight 双目使用 `stereo`，左右目共用一组曝光设置。带中央 RGB 的设备可用 `central-camera` 单独设置中央相机。按需要选择命令。
 
-运行 `camera exposure show` 查看当前档位的最大值（JSON 字段 `max_exposure_ms`）。下表是本版设备 Web 服务对已识别档位的写入限制，适用于手动曝光时间和自动曝光（AE）上限。仅上限向下取整，范围内仍可输入小数。
+运行 `camera exposure show` 查看当前档位的最大值（JSON 字段 `max_exposure_ms`）。中央 RGB 的最大值见上表。下表列出双目的写入限制，适用于手动曝光时间和自动曝光（AE）上限。仅上限向下取整，范围内仍可输入小数。
 
 | 相机采集档位 | 手动曝光和 AE 上限的最大值 |
 | --- | --- |
@@ -371,9 +406,6 @@ Insight 双目使用 `stereo`，左右目共用一组曝光设置。带中央 RG
 | 双目 SC132GS（1088×1280，线性，1 lane，60 fps） | 16 ms |
 | 双目 SC132GS（1088×1280，线性，2 lane，20/30/60 fps） | 15 ms |
 | 双目 SC132GS（1088×1280，HDR，2 lane，30 fps） | 11 ms |
-| 中央 RGB IMX415（1080p，20/30 fps，4 lane） | 33 ms |
-| 中央 RGB IMX415（4K，30 fps，4 lane） | 30 ms |
-| 中央 RGB SC835HAI（1080p 或 4K，30 fps，4 lane） | 33 ms |
 
 例如，50 fps、1 lane 档位允许 18.95 ms 和 19 ms。设置 19.01 ms 会被 CLI 拦截。直接调用设备接口时，超限会返回 HTTP 400，不写入配置，也不重启相机服务。其他可识别帧率的采集档位以严格小于一帧周期的最大整数毫秒作为保护上限。若设备未返回上限（包括旧版 Web 服务），CLI 会拒绝设置正曝光时间或 AE 上限，仍可恢复默认值。
 

@@ -352,11 +352,46 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure show
 
 Write commands ask for confirmation by default. Add `-y` to skip confirmation. Changes restart the camera service and can briefly interrupt capture. If startup fails, the device attempts to restore the previous configuration and restart.
 
+##### Factory auto-exposure limits by device
+
+Match the device and module number (`MODULE_NUMBER` in `/app/ProductInfo`). The table lists the **factory auto-exposure (AE) ceiling in the default capture mode**. Both stereo cameras share one ceiling. The central RGB camera has a separate ceiling. A dash means the device has no central RGB camera.
+
+| Device | Module number | Stereo pair or camera group | Default AE ceiling | Central RGB | Default RGB AE ceiling |
+| --- | --- | --- | ---: | --- | ---: |
+| Insight 3 | 211C | SC132GS color stereo | 3 ms | — | — |
+| Insight 7 | 309A | SC132GS monochrome stereo | 1 ms | SC835HAI | 10 ms |
+| Insight 7 | 311A, 1T16 | SC132GS color stereo | 3 ms | SC835HAI | 10 ms |
+| Insight 9 | 308A, 308B, 308C | SC132GS monochrome stereo | 1 ms | IMX415 | 20 ms |
+| Insight 9, 9P, 9G | 311B | SC132GS color stereo | 3 ms | SC835HAI | 10 ms |
+| Insight 7 Duo | 2T30 | SC235HGS direct capture pair (`quad`) | 3 ms | — | — |
+| EgoHalo, EgoHalo H1 | 2T30 | SC235HGS four cameras (`quad`) | 3 ms | — | — |
+| EgoHalo H1 | 2T36 | OG02D10 four cameras (`quad`) | 10 ms | — | — |
+
+**Notes**
+
+- In auto-exposure (AE) mode, the camera adjusts the exposure time as lighting changes.
+- When `ae_max_ms` is `0`, the camera uses the factory AE limit for the current mode. `max_exposure_ms` is the highest value you can set.
+- With stereo HDR enabled, the default AE limit is 3 ms.
+
+##### Central RGB exposure limits by output format
+
+Find your central RGB sensor in the device table above. Run `camera central-camera show` to check the current format or `camera central-camera list` to see available formats. Each cell shows the **default AE limit / maximum you can set** in milliseconds for the output format selected in the Web interface or CLI. A dash means the format is unavailable on that sensor.
+
+| RGB output format | SC835HAI (default / max) | IMX415 (default / max) |
+| --- | ---: | ---: |
+| `mjpg 1088x1920 30fps` | 10 / 33 | 20 / 33 |
+| `mjpg 1920x1080 30fps` | 15 / 33 | 30 / 30 |
+| `mjpg 1280x720 30fps` | 15 / 33 | 30 / 30 |
+| `mjpg 640x480 30fps` | 15 / 33 | 20 / 33 |
+| `nv12 720x1200 20fps` | — | 20 / 33 |
+| `nv12 544x960 20fps` | — | 20 / 33 |
+| `nv12 544x960 30fps` | — | 20 / 33 |
+
 ##### Insight stereo and central RGB
 
 Use `stereo` for both eyes on Insight. On a device with a central RGB camera, use `central-camera` to configure that camera separately. Run the commands you need.
 
-Run `camera exposure show` to check the maximum for the current capture mode (`max_exposure_ms` in JSON). This version of the device Web service enforces the following limits for recognized modes. Only the maximum is rounded down to a whole millisecond. You can still enter fractional values within the limit.
+Run `camera exposure show` to check the maximum for the current capture mode (`max_exposure_ms` in JSON). For central RGB, see the output format table above. The following limits apply to stereo cameras. Only the maximum is rounded down to a whole millisecond. You can still enter fractional values within the limit.
 
 | Camera capture mode | Maximum manual exposure or AE ceiling |
 | --- | --- |
@@ -366,9 +401,6 @@ Run `camera exposure show` to check the maximum for the current capture mode (`m
 | SC132GS stereo (1088×1280, linear, 1 lane, 60 fps) | 16 ms |
 | SC132GS stereo (1088×1280, linear, 2 lanes, 20/30/60 fps) | 15 ms |
 | SC132GS stereo (1088×1280, HDR, 2 lanes, 30 fps) | 11 ms |
-| IMX415 central RGB (1080p, 20/30 fps, 4 lanes) | 33 ms |
-| IMX415 central RGB (4K, 30 fps, 4 lanes) | 30 ms |
-| SC835HAI central RGB (1080p or 4K, 30 fps, 4 lanes) | 33 ms |
 
 For example, the 50 fps, 1-lane mode accepts 18.95 ms and 19 ms. The CLI rejects 19.01 ms before sending a write. Direct API writes above the limit return HTTP 400 without saving changes or restarting the camera. For other capture profiles with a known frame rate, the fallback limit is the largest whole millisecond strictly below one frame period. If the device omits the maximum (including older Web services), the CLI blocks positive exposure and AE ceiling values. Reset remains available.
 
