@@ -366,11 +366,13 @@ Run `camera exposure show` to check the maximum for the current capture mode (`m
 | SC132GS stereo (1088×1280, linear, 1 lane, 60 fps) | 16 ms |
 | SC132GS stereo (1088×1280, linear, 2 lanes, 20/30/60 fps) | 15 ms |
 | SC132GS stereo (1088×1280, HDR, 2 lanes, 30 fps) | 11 ms |
-| IMX415 central RGB (1080p, 30 fps, 4 lanes) | 33 ms |
+| IMX415 central RGB (1080p, 20/30 fps, 4 lanes) | 33 ms |
+| IMX415 central RGB (4K, 30 fps, 4 lanes) | 30 ms |
+| SC835HAI central RGB (1080p or 4K, 30 fps, 4 lanes) | 33 ms |
 
-For example, the 50 fps, 1-lane mode accepts 18.95 ms and 19 ms. A request for 19.01 ms returns HTTP 400 without saving changes or restarting the camera service. A missing maximum does not mean exposure is unrestricted.
+For example, the 50 fps, 1-lane mode accepts 18.95 ms and 19 ms. The CLI rejects 19.01 ms before sending a write. Direct API writes above the limit return HTTP 400 without saving changes or restarting the camera. For other capture profiles with a known frame rate, the fallback limit is the largest whole millisecond strictly below one frame period. If the device omits the maximum (including older Web services), the CLI blocks positive exposure and AE ceiling values. Reset remains available.
 
-When you change the stereo format or toggle HDR, the device checks only the active setting against the new limit. In manual mode it checks the exposure time. In auto mode it checks the AE ceiling. If the change is rejected, lower the active value first. Manual mode preserves the saved AE ceiling. If `--auto` rejects that ceiling in the new mode, use `--ae-max-ms` with a valid value or `--ae-max-ms 0` for factory AE tuning.
+When you change the stereo or central camera format or toggle HDR, the device checks only the active setting against the new limit. In manual mode it checks the exposure time. In auto mode it checks the AE ceiling. If the change is rejected, lower the active value first. Manual mode preserves the saved AE ceiling. If `--auto` rejects that ceiling in the new mode, use `--ae-max-ms` with a valid value or `--ae-max-ms 0` for factory AE tuning.
 
 ```bash
 # Set Insight stereo manual exposure
@@ -394,6 +396,8 @@ python3 looper_cli.py --device-base-url http://169.254.10.1 camera exposure rese
 `--ae-max-ms 0` selects factory AE tuning. `reset` restores both exposure settings for the selected camera.
 
 ##### EgoHalo four cameras and Insight 7 Duo
+
+For the current 30 fps capture modes, SC235HGS allows up to 33 ms and OG02D10 allows up to 32 ms. These limits apply to manual exposure and, where supported, the AE ceiling.
 
 `show` displays `Quad` for the four EgoHalo cameras and for the two direct-capture cameras on Insight 7 Duo. Use lowercase `quad` in commands. Cameras in the group share one exposure time and analog gain.
 

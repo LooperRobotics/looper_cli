@@ -246,14 +246,18 @@ def _confirm_change(args, message: str) -> bool:
     return False
 
 
-def camera_exposure_show(args, session: DeviceSession) -> int:
+def _read_camera_exposure(session: DeviceSession) -> dict:
     try:
-        payload = _device_json_get(session, CAMERA_EXPOSURE_ENDPOINT)
+        return _device_json_get(session, CAMERA_EXPOSURE_ENDPOINT)
     except HTTPError as exc:
         if exc.code != 404:
             raise
         exc.close()
         raise LooperCliError("The device Web service does not offer the camera exposure API") from exc
+
+
+def camera_exposure_show(args, session: DeviceSession) -> int:
+    payload = _read_camera_exposure(session)
     data = _settings_data(payload, "Cannot read camera exposure")
     if args.json:
         print_json(payload)
@@ -283,6 +287,8 @@ def camera_exposure_show(args, session: DeviceSession) -> int:
         maximum = state.get("max_exposure_ms")
         if type(maximum) in (int, float):
             entries.append((f"{label} maximum", f"{maximum:.2f} ms"))
+        elif target != "debug":
+            entries.append((f"{label} maximum", "unavailable"))
     _print_key_values("Saved Camera Exposure Settings", entries)
     return 0
 
@@ -408,6 +414,29 @@ def _watch_camera_exposure_ros(session: DeviceSession) -> None:
         raise LooperCliError(f"Local ROS viewer exited with status {result.returncode}")
 
 
+def _check_exposure_limit(session: DeviceSession, payload: dict) -> None:
+    if "manual_ms" not in payload and "ae_max_ms" not in payload:
+        return
+    if payload.get("ae_max_ms") == 0:
+        return
+    data = _settings_data(_read_camera_exposure(session), "Cannot read exposure limit")
+    targets = data.get("targets")
+    state = targets.get(payload["target"]) if isinstance(targets, dict) else None
+    if not isinstance(state, dict) or not state.get("supported"):
+        raise LooperCliError((state.get("reason") if isinstance(state, dict) else None) or "Exposure target unavailable")
+    ms = payload.get("manual_ms", payload.get("ae_max_ms"))
+    if ms == 0:
+        # --auto reactivates the previously saved AE ceiling.
+        ms = state["configured"].get("ae_max_ms", 0)
+        if ms == 0:
+            return
+    maximum = state.get("max_exposure_ms")
+    if type(maximum) not in (int, float) or not math.isfinite(maximum) or maximum <= 0:
+        raise LooperCliError("Exposure limit unavailable. Check the capture mode and device Web service version.")
+    if ms > maximum:
+        raise LooperCliError(f"{payload['target']} exposure cannot exceed {maximum:g} ms. Lower the value or reset exposure.")
+
+
 def camera_exposure_set(args, session: DeviceSession) -> int:
     if args.exposure_command == "debug":
         payload = {"target": "debug", "enabled": args.action == "enable"}
@@ -441,6 +470,7 @@ def camera_exposure_set(args, session: DeviceSession) -> int:
             actions.append(f"Save quad analog gain {args.analog_gain:g}x")
         if not actions:
             raise LooperCliError("Provide --manual-ms, --auto, --ae-max-ms or --analog-gain")
+        _check_exposure_limit(session, payload)
         change = " and ".join(actions)
     if not _confirm_change(args, f"{change}? The camera service will restart if the setting changes."):
         return 1
